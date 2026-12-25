@@ -1,9 +1,10 @@
 import { root } from "@/lib/root";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Form, type Field } from "@/components/ui";
+import { SignInWith, signinKey } from "@/components/SignIn";
+import { Form, LinkButton, type Field } from "@/components/ui";
 import { useCaptcha } from "@/components/Captcha";
 import { Logo } from "@/components/SiteLayout";
 import { api, isDemo, useBoot } from "@/lib/api";
@@ -20,7 +21,7 @@ const f = {
 const Frame = ({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) => (
   <div className="wrap grid items-start gap-5 pt-12 lg:grid-cols-[1fr_1fr]">
     <div className="card p-7 sm:p-10"><h1 className="mb-7 text-4xl font-bold">{title}</h1>{children}</div>
-    <div className="accent relative hidden min-h-[520px] overflow-hidden rounded-card p-10 text-white lg:block"><img src={`${root}/shapes/loops.webp`} alt="" className="absolute -bottom-16 -right-16 w-[85%]" />{aside}</div>
+    <div className="accent relative hidden min-h-[520px] overflow-hidden rounded-card p-10 text-white lg:block"><img src={`${root}/shapes/loops.webp`} alt="" className="absolute -bottom-16 -right-16 w-[70%]" /><div className="relative">{aside}</div></div>
   </div>
 );
 /** Only paths on this site, so a link cannot send people elsewhere after sign-in. */
@@ -50,6 +51,7 @@ export function Login() {
           <ul className="grid gap-2 sm:grid-cols-2">{roles.map((r) => <li key={r.role}><button type="button" onClick={() => enter(`/auth/demo/${r.role}`, {}).catch((e: Error) => toast.error(e.message))} className="h-full w-full rounded-3xl bg-raised px-5 py-3.5 text-left transition hover:bg-line/60"><span className="block font-bold">{r.title}</span><span className="text-sm text-muted">{r.text}</span></button></li>)}</ul>
         </section>
       )}
+      <SignInWith next={next} or="Or use your email and password" />
       <Form fields={[f.email, f.password]} submit="Sign in" onSubmit={(v) => enter("/auth/login", v)} footer={<Link className="font-bold underline underline-offset-4" to="/forgot">Forgot password?</Link>} />
       <p className="mt-7 text-muted">New here? <Link className="font-bold text-ink underline underline-offset-4" to={`/signup${search}`}>Create an account</Link></p>
     </Frame>
@@ -62,10 +64,33 @@ export function Signup() {
   if (me) return <Navigate to={next} replace />;
   return (
     <Frame title="Create an account" aside={<p className="max-w-xs text-3xl font-bold leading-tight">One account to register, submit papers and plan your days.</p>}>
+      <SignInWith next={next} or="Or use your email" />
       <Form fields={[f.name, f.email, f.affiliation, f.fresh]} submit="Create account" onSubmit={(v) => captcha.send((x) => enter("/auth/signup", { ...v, ...x }))}>{captcha.box}</Form>
       <p className="mt-7 text-muted">Already have an account? <Link className="font-bold text-ink underline underline-offset-4" to={`/login${search}`}>Sign in</Link></p>
     </Frame>
   );
+}
+/** The person comes back here from Google or another provider. */
+export function Callback() {
+  const { settings: s } = useBoot();
+  const [params] = useSearchParams();
+  const [query] = useState({ state: params.get("state") ?? "", code: params.get("code") ?? "", denied: params.get("error") });
+  const [problem, setProblem] = useState(query.denied ? (query.denied === "access_denied" ? "You cancelled the sign-in." : "The sign-in did not work. Try again or use another way.") : query.code && query.state ? "" : "This page only works right after signing in elsewhere.");
+  const [need, setNeed] = useState<{ name: string; email: string } | null>(null);
+  const began = useRef(false);
+  const ticket = { state: query.state, key: signinKey() };
+  const open = (path: string) => location.replace(root + path);
+  usePageTitle("Sign in", s.name);
+  useEffect(() => {
+    if (began.current) return;
+    began.current = true;
+    history.replaceState(history.state, "", location.pathname); // the code does not belong in the history
+    if (problem) return;
+    api<{ path?: string; need?: { name: string; email: string } }>("POST", "/auth/signin/finish", { ...ticket, code: query.code })
+      .then((r) => (r.path ? open(r.path) : setNeed(r.need!)), (e: Error) => setProblem(e.message));
+  });
+  if (need) return <Frame title="One last step"><p className="-mt-3 mb-6 text-muted">We need an email address for your ticket and messages.</p><Form initial={need} fields={[f.name, f.email, f.affiliation]} submit="Create account" onSubmit={async (v) => open((await api<{ path: string }>("POST", "/auth/signin/complete", { ...ticket, ...v })).path)} /></Frame>;
+  return <Frame title={problem ? "You are not signed in" : "Signing you in…"}>{problem ? <><p role="alert" className="mb-6 text-lg">{problem}</p><LinkButton to="/login">Back to sign in</LinkButton></> : <p role="status" className="text-lg text-muted">This takes a moment.</p>}</Frame>;
 }
 export function Forgot() {
   const { settings: s, emailEnabled } = useBoot();

@@ -2,7 +2,7 @@ import type { Speaker } from "@shared/schema";
 import { Check } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { LinkButton, Modal, Paragraphs, Pill } from "@/components/ui";
+import { LinkButton, Modal, Paragraphs, Pill, type Field } from "@/components/ui";
 import { useBoot } from "@/lib/api";
 import { saleState } from "@shared/pricing";
 import { cn, daysUntil, fmtDay, fmtMoney, todayIn } from "@/lib/util";
@@ -72,3 +72,9 @@ export function TicketCards({ value, onPick }: { value?: string; onPick?: (id: s
 export const Cta = ({ title, to, label }: { title: string; to: string; label: string }) => (
   <div className="wrap mt-16"><div className="accent flex flex-wrap items-center justify-between gap-5 rounded-card p-8 text-white sm:p-10"><p className="text-2xl font-bold sm:text-3xl">{title}</p><LinkButton to={to} className="bg-white text-[#10131f]">{label}</LinkButton></div></div>
 );
+
+/** Asked only when SMS or WhatsApp is set up. */
+export const texts: Field[] = [
+  { key: "phone", label: "Mobile number", type: "tel", autoComplete: "tel", placeholder: "+91 98765 43210", hint: "With country code" },
+  { key: "textOk", label: "Send me updates by SMS or WhatsApp", type: "check", hint: "Such as payment confirmations and changes to the programme. You can switch this off in your profile." },
+];

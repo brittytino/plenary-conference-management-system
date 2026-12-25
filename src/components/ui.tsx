@@ -112,7 +112,7 @@ export type Values = Record<string, unknown>;
 export interface Field {
   key: string;
   label: string;
-  type?: "text" | "email" | "password" | "url" | "number" | "date" | "time" | "area" | "check" | "select" | "lines" | "checks";
+  type?: "text" | "email" | "tel" | "password" | "url" | "number" | "date" | "time" | "area" | "check" | "select" | "lines" | "checks";
   options?: readonly (string | { value: string; label: string })[];
   hint?: string;
   half?: boolean;

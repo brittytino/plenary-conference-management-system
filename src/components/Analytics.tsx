@@ -4,7 +4,7 @@ import { useBoot } from "@/lib/api";
 import { base } from "@/lib/base";
 
 type Win = Window & { dataLayer?: unknown[]; umami?: { track(f: (p: object) => object): void } };
-const PRIVATE = /^\/(dashboard|reset|verify)\b/;
+const PRIVATE = /^\/(dashboard|reset|signin|verify)\b/;
 
 /** Counts visits to public pages, with whatever the administrators set up. Addresses are sent without their query and hash. */
 export function Analytics() {

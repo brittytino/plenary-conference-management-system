@@ -2,7 +2,7 @@ import { z } from "zod";
 import { conferenceConfig } from "../conference.config.js";
 import { hashPassword, newId, randomToken, safeEqual, sha256, ticketCode, verifyPassword } from "./crypto.js";
 import { createIntegrations, FieldError, type Active, type Integrations } from "./integrations.js";
-import { type Alert, type Email, type EmailPlugin, type PaymentPlugin, type Plugin, type Tools, type Values } from "./plugins/index.js";
+import { type Alert, type Email, type EmailPlugin, type PaymentPlugin, type Plugin, type TextMessage, type Tools, type Values } from "./plugins/index.js";
 import { quote, saleState, toMinor } from "./pricing.js";
 import { can, isStaff, ROLE_INFO, type Cap } from "./roles.js";
 import * as S from "./schema.js";
@@ -71,6 +71,21 @@ interface Payment extends S.Rec {
   url: string;
   paid: boolean;
 }
+/** Someone who is on their way to Google or another provider and back. The id is the hash of `state`. */
+interface Signin extends S.Rec {
+  /** Hash of a value only their browser has, so nobody can be signed in with someone else's link. */
+  key: string;
+  provider: string;
+  verifier: string;
+  nonce: string;
+  conference: string;
+  next: string;
+  /** Set when a signed-in person adds a way to sign in. */
+  link: string;
+  /** Set when the provider gave no verified email, so the person must still enter one. */
+  who?: { id: string; label: string };
+  expiresAt: string;
+}
 interface StoredFile extends S.Rec {
   name: string;
   data: string;
@@ -79,6 +94,7 @@ interface StoredFile extends S.Rec {
 interface Outbox {
   /** `account` marks links that open an account, which only the server's own provider may carry. */
   mail: { conf: string; account: boolean; email: Email }[];
+  texts: { conf: string; text: TextMessage }[];
   alerts: { conf: string; alert: Alert }[];
 }
 interface Ctx {
@@ -98,6 +114,7 @@ interface Ctx {
   outbox: Outbox;
   /** Whether emails can go out for this conference. */
   canMail: () => Promise<boolean>;
+  canText: () => Promise<boolean>;
   setToken?: string | null;
 }
 type Access = "public" | "user" | "site" | Cap;
@@ -116,10 +133,11 @@ export function createApp(deps: Deps) {
   const now = deps.now ?? (() => new Date());
   const stamp = () => now().toISOString();
   const hub = createIntegrations({ plugins: deps.plugins ?? [], presets: deps.presets ?? [], tools: deps.tools, secretKey: deps.secretKey, demo: deps.mode === "demo", now: stamp });
-  const mailCheck = (all: Store, conf: string) => {
+  const check = (all: Store, conf: string, kind: "email" | "message") => {
     let known: Promise<boolean> | undefined;
-    return () => (known ??= deps.origin ? hub.active(all, conf, "email").then((x) => x.length > 0) : Promise.resolve(false));
+    return () => (known ??= deps.origin ? hub.active(all, conf, kind).then((x) => x.length > 0) : Promise.resolve(false));
   };
+  const checks = (all: Store, conf: string) => ({ canMail: check(all, conf, "email"), canText: check(all, conf, "message") });
   const routes: Route[] = [];
   const on = (method: string, path: string, access: Access, run: Route["run"], slow = false) =>
     routes.push({ method, access, run, slow, re: new RegExp(`^${path.replace(/:\w+/g, "([\\w-]+)")}$`) });
@@ -140,7 +158,11 @@ export function createApp(deps: Deps) {
   async function need<T extends S.Rec>(s: Store, collection: string, id: string, what: string): Promise<T> {
     return (await s.get<T>(collection, id)) ?? bad(`${what} not found`, 404);
   }
-  const strip = ({ passwordHash: _hash, ...u }: S.User): S.PublicUser => u;
+  const strip = ({ passwordHash: _hash, phone: _phone, textOk: _ok, ...u }: S.User): S.PublicUser => u;
+  /** "invited" marks an account whose owner has not chosen a password yet. */
+  const hasPassword = (u: S.User) => Boolean(u.passwordHash && u.passwordHash !== "invited");
+  /** What only the person themselves sees. */
+  const self = (u: S.User): S.PublicUser => ({ ...strip(u), phone: u.phone, textOk: u.textOk, hasPassword: hasPassword(u) });
   const loadSettings = async (s: Store): Promise<S.Settings> => {
     const saved = (await s.get<Doc<Partial<S.Settings>>>("settings", "main"))?.value;
     return saved ? { ...starterSettings(), ...saved } : conferenceConfig; // older saves can lack newer settings
@@ -170,7 +192,8 @@ export function createApp(deps: Deps) {
   const event = (c: Ctx, name: string, text: string, link: string, data: Record<string, unknown>) =>
     c.outbox.alerts.push({ conf: c.conf.id, alert: { event: name, text, conference: c.settings.name, link: `${deps.origin ?? ""}${c.base}${link}`, at: stamp(), data } });
 
-  async function notify(c: Ctx, users: S.User[], title: string, body: string, link: string) {
+  /** In the dashboard, by email, and to the phones of people who asked for that. Returns the number of phones. */
+  async function notify(c: Ctx, users: S.User[], title: string, body: string, link: string, text = true) {
     await c.s.putMany(
       "notifications",
       users.map((u) => ({ id: newId(), createdAt: stamp(), userId: u.id, title, body, link, read: false }) as S.Notification),
@@ -183,6 +206,9 @@ export function createApp(deps: Deps) {
           subject: `${title} · ${c.settings.name}`,
           text: `Hello ${u.name},\n\n${body}\n\n${deps.origin}${c.base}${link}\n\n${c.settings.name}`,
         });
+    const phones = text && (await c.canText()) ? users.filter((u) => u.phone && u.textOk) : [];
+    for (const u of phones) c.outbox.texts.push({ conf: c.conf.id, text: { to: u.phone!, name: u.name, conference: c.settings.name, title, text: body, link: `${deps.origin}${c.base}${link}` } });
+    return phones.length;
   }
 
   /** Fixed-window limit, committed on its own so failed attempts still count. */
@@ -247,8 +273,8 @@ export function createApp(deps: Deps) {
   /* ---------- site ---------- */
 
   on("GET", "/bootstrap", "public", async (c): Promise<S.Bootstrap> => {
-    const on = <K extends "payment" | "captcha" | "analytics">(kind: K) => hub.active(c.all, c.conf.id, kind);
-    const [content, installed, site, list, emailEnabled, payments, captchas, analytics] = await Promise.all([loadContent(c.s), c.all.get("site", "installed"), loadSite(c.all), conferences(c.all), c.canMail(), on("payment"), on("captcha"), on("analytics")]);
+    const on = <K extends "payment" | "signin" | "captcha" | "analytics">(kind: K) => hub.active(c.all, c.conf.id, kind);
+    const [content, installed, site, list, emailEnabled, texting, payments, signin, captchas, analytics] = await Promise.all([loadContent(c.s), c.all.get("site", "installed"), loadSite(c.all), conferences(c.all), c.canMail(), c.canText(), on("payment"), on("signin"), on("captcha"), on("analytics")]);
     const captcha = captchas[0];
     const scheduleHidden = !c.settings.schedulePublished && !can(c.user?.role, "content");
     if (scheduleHidden) content.sessions = [];
@@ -259,8 +285,9 @@ export function createApp(deps: Deps) {
         }))
       : [];
     return {
-      settings: c.settings, content, papers, me: c.user && strip(c.user), needsSetup: !installed, emailEnabled, scheduleHidden, site: { ...site, listed: list.filter((x) => x.listed).length },
+      settings: c.settings, content, papers, me: c.user && self(c.user), needsSetup: !installed, emailEnabled, texting, scheduleHidden, site: { ...site, listed: list.filter((x) => x.listed).length },
       payments: deps.origin ? payments.map(({ plugin: p }) => ({ id: p.id, label: p.label ?? p.name, currencies: p.currencies })) : [],
+      signin: deps.origin ? await Promise.all(signin.map(async (a) => ({ id: a.plugin.id, label: String((await a.read().catch(() => ({}) as Values)).label || a.plugin.label || a.plugin.name) }))) : [],
       captcha: captcha ? { ...captcha.plugin.widget, siteKey: String((await captcha.read().catch(() => ({}) as Values)).siteKey ?? "") } : null,
       analytics: (await Promise.all(analytics.map(async (a) => a.read().then((v) => [{ id: a.plugin.id, ...a.plugin.script(v) }], () => [])))).flat(),
     };
@@ -300,8 +327,8 @@ export function createApp(deps: Deps) {
   /* ---------- accounts ---------- */
 
   const setRole = (s: Store, id: string, role: S.Role) => s.put("members", { id, createdAt: stamp(), role } as S.Membership);
-  async function createUser(c: Ctx, b: z.infer<typeof S.signupSchema>, role: S.Role, admin = false) {
-    if ((await c.s.find("users", "email", b.email)).length) bad("An account with this email already exists. Sign in instead.");
+  async function createUser(c: Ctx, b: Omit<z.infer<typeof S.signupSchema>, "password"> & { password?: string }, role: S.Role, admin = false) {
+    if ((await c.s.find("users", "email", b.email)).length) throw new HttpError(409, "An account with this email already exists. Sign in instead.");
     const user: S.User = {
       id: newId(),
       createdAt: stamp(),
@@ -313,7 +340,7 @@ export function createApp(deps: Deps) {
       expertise: [],
       role,
       admin,
-      passwordHash: await hashPassword(b.password),
+      ...(b.password && { passwordHash: await hashPassword(b.password) }),
     };
     await c.s.put("users", user);
     await setRole(c.s, user.id, role);
@@ -378,7 +405,132 @@ export function createApp(deps: Deps) {
     await c.s.put("users", { ...user, passwordHash: await hashPassword(b.password) } as S.User);
     await c.s.deleteWhere("resets", "userId", user.id);
     await c.s.deleteWhere("sessions_auth", "userId", user.id);
+    // The link proves who owns the email. Someone else may have made this account and connected their own sign-in.
+    for (const x of await c.s.find<S.Identity>("identities", "userId", user.id)) if (x.email !== user.email) await c.s.delete("identities", x.id);
     await startSession(c, user.id);
+    return { ok: true };
+  });
+
+  /* ---------- signing in with another account ---------- */
+
+  const callback = `${deps.origin ?? ""}/signin/callback`;
+  const ticketSchema = z.object({ state: z.string().max(200), key: z.string().max(200) });
+  async function pending(s: Store, body: unknown) {
+    const { state, key } = parse(ticketSchema, body);
+    const x = await s.get<Signin>("signins", await sha256(state));
+    if (!x || x.expiresAt < stamp() || !safeEqual(x.key, await sha256(key))) return bad("This sign-in has expired. Please start again.", 400);
+    return x;
+  }
+  const signinPlugin = async (c: Ctx, id: string) => (deps.origin ? (await hub.active(c.all, c.conf.id, "signin")).find((x) => x.plugin.id === id) : undefined) ?? bad("This way to sign in is not available", 404);
+  const connectTo = (s: Store, userId: string, provider: string, who: { id: string; label: string }, email: string) =>
+    s.put("identities", { id: who.id, createdAt: stamp(), provider, userId, label: who.label, email } as S.Identity);
+
+  /** Back from the provider, with a code that only our server can exchange. */
+  on("POST", "/auth/signin/finish", "public", async (c) => {
+    const { code } = parse(z.object({ code: z.string().min(1).max(4000) }), c.body);
+    // Used once, whatever happens next.
+    const x = await deps.store.tx(async (s) => { const p = await pending(s, c.body); await s.delete("signins", p.id); return p; });
+    if (x.who) bad("This sign-in has expired. Please start again.", 400);
+    const a = (await signinPlugin(c, x.provider))!;
+    const failed = async (e: Error) => {
+      await hub.note(c.all, c.conf.id, a, e.message);
+      return bad(`Signing in with ${a.plugin.name} did not work. Try again or use another way.`, 502);
+    };
+    const got = (await hub.connect(a, async (p, v, t) => {
+      const r = await p.connect(v, t).finish({ code, verifier: x.verifier, nonce: x.nonce, redirectUri: callback });
+      if (!r.id || typeof r.id !== "string") throw new Error("The provider did not say who signed in");
+      return r;
+    }).catch(failed))!;
+    await hub.note(c.all, c.conf.id, a, null);
+    const mail = S.forgotSchema.safeParse({ email: got.email });
+    const email = mail.success ? mail.data.email : "", verified = got.verified === true && Boolean(email);
+    const name = String(got.name ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    const who = { id: await sha256(`${x.provider}|${got.id}`), label: (email || name || got.id).slice(0, 200) };
+
+    return deps.store.tx(async (all) => {
+      const conf = (await conferences(all)).find((y) => y.id === x.conference) ?? MAIN;
+      const s = new Scope(all, conf.id), base = pathOf(conf);
+      const inner: Ctx = { ...c, s, all, conf, base, settings: await loadSettings(s), ...checks(all, conf.id) };
+      const enter = async (userId: string) => {
+        await startSession(inner, userId);
+        c.setToken = inner.setToken;
+        return { path: `${base}${x.next}` };
+      };
+      const known = await all.get<S.Identity>("identities", who.id);
+      if (x.link) {
+        if (c.user?.id !== x.link) return bad("Sign in again, then connect the account", 403);
+        if (known && known.userId !== x.link) return bad(`This ${a.plugin.name} account already belongs to another account here`);
+        await connectTo(all, x.link, x.provider, who, verified ? email : "");
+        if (!known) await notify(inner, [c.user], `${a.plugin.name} was connected`, `You can now sign in with ${who.label}. If this was not you, change your password and disconnect it in your profile.`, "/dashboard/profile", false);
+        return { path: `${base}/dashboard/profile` };
+      }
+      if (known) return enter(known.userId);
+      const [user] = verified ? await all.find<S.User>("users", "email", email) : [];
+      if (user) {
+        // Emails are not checked at sign-up, so whoever made this account may not own the address.
+        const others = await all.find<S.Identity>("identities", "userId", user.id);
+        if (hasPassword(user) || others.some((o) => o.email !== user.email))
+          return bad(`You already have an account with ${email}. Sign in the way you did before, then connect ${a.plugin.name} in your profile.`);
+        await all.put("users", { ...user, passwordHash: undefined } as S.User);
+        await all.deleteWhere("resets", "userId", user.id);
+        await connectTo(all, user.id, x.provider, who, email);
+        return enter(user.id);
+      }
+      if (!verified || !name) {
+        await all.put("signins", { ...x, who, expiresAt: new Date(now().getTime() + 30 * 60_000).toISOString() } as Signin);
+        return { need: { name, email } };
+      }
+      const made = await createUser(inner, { name, email, affiliation: "" }, "member");
+      await connectTo(all, made.id, x.provider, who, email);
+      await log(inner, `created an account with ${a.plugin.name}`, name);
+      return enter(made.id);
+    });
+  }, true);
+  /** For providers that do not share an email, such as ORCID. */
+  on("POST", "/auth/signin/complete", "public", async (c) => {
+    const x = await pending(c.all, c.body);
+    if (!x.who) return bad("This sign-in has expired. Please start again.", 400);
+    const b = parse(S.signupSchema.omit({ password: true }), c.body);
+    const conf = (await conferences(c.all)).find((y) => y.id === x.conference) ?? MAIN;
+    if (await c.all.get("identities", x.who.id)) bad("This account is already in use. Sign in again.");
+    const inner: Ctx = { ...c, s: new Scope(c.all, conf.id), conf };
+    const user = await createUser(inner, b, "member");
+    await connectTo(c.all, user.id, x.provider, x.who, "");
+    await c.all.delete("signins", x.id);
+    await log(inner, "created an account", user.name);
+    await startSession(c, user.id);
+    return { path: `${pathOf(conf)}${x.next}` };
+  });
+  /** Returns the provider's sign-in page. `key` stays in the browser until the person comes back. */
+  on("POST", "/auth/signin/:id", "public", async (c) => {
+    const b = parse(z.object({ next: z.string().max(500).regex(/^\/(?![/\\])[\w\-./?=&]*$/).catch("/dashboard"), link: z.boolean().default(false), password: z.string().max(200).default("") }), c.body ?? {});
+    if (b.link && !c.user) bad("Sign in to continue", 401);
+    if (b.link && hasPassword(c.user!) && !(await verifyPassword(b.password, c.user!.passwordHash!))) throw new HttpError(403, "The password is not correct", { password: "The password is not correct" });
+    const a = (await signinPlugin(c, c.params[0]!))!;
+    const state = randomToken(), key = randomToken(), nonce = randomToken(), verifier = randomToken();
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+    const challenge = btoa(String.fromCharCode(...hash)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const url = await hub.connect(a, async (p, v, t) => {
+      const to = await p.connect(v, t).begin({ state, nonce, challenge, redirectUri: callback });
+      if (!/^https?:\/\//.test(to)) throw new Error("The provider has no sign-in page");
+      return to;
+    }).catch(async (e: Error) => {
+      await hub.note(c.all, c.conf.id, a, e.message);
+      return bad(`${a.plugin.name} cannot be reached right now. Try again or use another way.`, 502);
+    });
+    await deps.store.tx(async (s) => {
+      if (Math.random() < 0.05) for (const old of await s.list<Signin>("signins")) if (old.expiresAt < stamp()) await s.delete("signins", old.id);
+      await s.put("signins", { id: await sha256(state), createdAt: stamp(), key: await sha256(key), provider: a.plugin.id, verifier, nonce, conference: c.conf.id, next: b.next, link: b.link ? c.user!.id : "", expiresAt: new Date(now().getTime() + 15 * 60_000).toISOString() } as Signin);
+    });
+    return { url, key };
+  }, true);
+  on("GET", "/me/signins", "user", async (c) =>
+    (await c.s.find<S.Identity>("identities", "userId", c.me.id)).map(({ id, provider, label }) => ({ id, provider, label, name: hub.byId.get(provider)?.name ?? provider })));
+  on("DELETE", "/me/signins/:id", "user", async (c) => {
+    const mine = await c.s.find<S.Identity>("identities", "userId", c.me.id);
+    if (!mine.some((x) => x.id === c.params[0])) bad("Not found", 404);
+    if (mine.length === 1 && !hasPassword(c.me)) bad("Choose a password first, or you could not sign in again");
+    await c.s.delete("identities", c.params[0]!);
     return { ok: true };
   });
   on("PATCH", "/me", "user", async (c) => {
@@ -396,7 +548,8 @@ export function createApp(deps: Deps) {
 
   /** Everything we hold about the person asking. */
   on("GET", "/me/export", "user", async (c) => {
-    const { role: _role, ...account } = strip(c.me);
+    const { role: _role, ...own } = self(c.me);
+    const account = { ...own, signIns: (await c.s.find<S.Identity>("identities", "userId", c.me.id)).map(({ provider, label, createdAt }) => ({ provider, label, createdAt })) };
     const parts = await Promise.all((await conferences(c.all)).map(async (x) => {
       const s = new Scope(c.all, x.id);
       const of = <T extends S.Rec>(n: string) => s.find<T>(n, "userId", c.me.id);
@@ -431,7 +584,7 @@ export function createApp(deps: Deps) {
     await s.delete("members", u.id);
   }
   async function deleteAccount(all: Store, id: string) {
-    for (const n of ["sessions_auth", "resets"]) await all.deleteWhere(n, "userId", id);
+    for (const n of ["sessions_auth", "resets", "identities"]) await all.deleteWhere(n, "userId", id);
     await all.delete("users", id);
   }
 
@@ -552,7 +705,7 @@ export function createApp(deps: Deps) {
   /* ---------- registration ---------- */
 
   on("POST", "/registrations", "user", async (c) => {
-    const b = parse(S.registrationSchema, c.body);
+    const b = parse(S.registrationSchema, c.body), contact = parse(S.textingSchema, c.body);
     if (!c.settings.registrationOpen) bad("Registration is closed");
     const ticket = await need<S.Ticket>(c.s, "tickets", b.ticketId, "Ticket");
     const sale = saleState(ticket, today(c.settings.timezone));
@@ -570,6 +723,10 @@ export function createApp(deps: Deps) {
       code: ticketCode(), status: free ? "confirmed" : "pending", checkedInAt: null,
     };
     await c.s.put("registrations", reg);
+    if (contact.textOk !== undefined) {
+      c.me = { ...c.me, ...contact };
+      await c.s.put("users", c.me);
+    }
     await log(c, `registered for ${ticket.name}`);
     if (!free) event(c, "registration.created", `${reg.badgeName} registered for ${ticket.name} and has not paid yet`, "/dashboard/registrations", about(reg));
     else event(c, "registration.confirmed", `${reg.badgeName} registered for ${ticket.name}`, "/dashboard/registrations", about(reg));
@@ -662,7 +819,7 @@ export function createApp(deps: Deps) {
       if (!conf) return console.error(`Payment ${id} is for a deleted conference. Refund it at ${pay.provider}.`);
       const here = new Scope(s, conf.id);
       const r = await here.get<S.Registration>("registrations", pay.registrationId);
-      const inner: Ctx = { ...c, s: here, all: s, conf, base: pathOf(conf), settings: await loadSettings(here), canMail: mailCheck(s, conf.id) };
+      const inner: Ctx = { ...c, s: here, all: s, conf, base: pathOf(conf), settings: await loadSettings(here), ...checks(s, conf.id) };
       if (r?.status === "pending" && toMinor(r.price, r.quote.currency) === pay.minor) {
         await confirm(inner, r, pay.provider);
         await log(inner, "paid online", r.badgeName);
@@ -977,9 +1134,9 @@ export function createApp(deps: Deps) {
       );
       users = users.filter((u) => ids.has(u.id));
     }
-    await notify(c, users, b.title, b.body, "/dashboard/notifications");
+    const texts = await notify(c, users, b.title, b.body, "/dashboard/notifications", b.text);
     await log(c, `messaged ${users.length} ${users.length === 1 ? "person" : "people"}`);
-    return { count: users.length };
+    return { count: users.length, texts };
   });
   /** Settings and public content only, so a file can be shared or reused next year. */
   on("GET", "/export", "admin", async (c) => {
@@ -1011,6 +1168,7 @@ export function createApp(deps: Deps) {
   function plugin(c: Ctx, level: "conference" | "server") {
     const p = hub.byId.get(c.params[0]!);
     if (!p) return bad("Integration not found", 404);
+    if (p.kind === "signin" && level !== "server") bad("Accounts are shared by all conferences, so this can only be set up for the whole server");
     if (level === "server" && !c.me.admin) bad("Only a site administrator can change this for every conference", 403);
     return p;
   }
@@ -1056,12 +1214,21 @@ export function createApp(deps: Deps) {
     const problem = await (p.kind === "email" ? hub.mail(a as Active<EmailPlugin>, [letter]).then((f) => f[0]?.error ?? null) : hub.connect(a, async (x, v, t): Promise<string | null> => {
       if (x.kind === "payment") await x.connect(v, t).check();
       if (x.kind === "alert") await x.connect(v, t).send({ event: "test", text: "This is a test from Plenary. Your setup works.", conference: c.settings.name, link: `${deps.origin ?? ""}${c.base}/dashboard`, at: stamp(), data: {} });
+      if (x.kind === "message") {
+        if (!c.me.phone) return "Switch it on, add your phone number under Profile, then test again";
+        await x.connect(v, t).send({ to: c.me.phone, name: c.me.name, conference: c.settings.name, title: "Test message", text: "This is a test. Your setup works.", link: `${deps.origin ?? ""}${c.base}/dashboard` });
+      }
+      if (x.kind === "signin") {
+        const flow = x.connect(v, t);
+        await flow.begin({ state: "test", nonce: "test", challenge: "test", redirectUri: callback });
+        await flow.check?.();
+      }
       if (x.kind === "captcha" && (await x.connect(v, t).verify("test")).badKeys) return "The secret key is not correct";
       return null;
     })).catch((e: Error) => e.message);
     await hub.note(c.all, c.conf.id, a, problem);
     if (problem) bad(problem, 502);
-    return { message: { email: `Test email sent to ${c.me.email}`, payment: "The keys work", alert: "Test message sent", captcha: "The secret key works. Try the contact form to check the site key.", analytics: "" }[p.kind] };
+    return { message: { email: `Test email sent to ${c.me.email}`, message: `Accepted by ${p.name}. Check your phone.`, payment: "The keys work", signin: "The provider knows these details. Sign out and try the button to be sure.", alert: "Test message sent", captcha: "The secret key works. Try the contact form to check the site key.", analytics: "" }[p.kind] };
   }, true);
 
   /* ---------- the server and its conferences ---------- */
@@ -1179,11 +1346,13 @@ export function createApp(deps: Deps) {
   }
   async function deliver(o: Outbox) {
     const all = deps.store;
-    for (const conf of new Set([...o.mail, ...o.alerts].map((x) => x.conf))) {
+    for (const conf of new Set([...o.mail, ...o.texts, ...o.alerts].map((x) => x.conf))) {
       for (const account of [true, false]) {
         const emails = o.mail.filter((m) => m.conf === conf && m.account === account).map((m) => ({ ...m.email, subject: m.email.subject.replace(/[\r\n]+/g, " ") }));
         if (emails.length) await hub.sendMail(all, conf, emails, account);
       }
+      const texts = o.texts.filter((x) => x.conf === conf).map((x) => x.text);
+      if (texts.length) await hub.sendTexts(all, conf, texts);
       const alerts = o.alerts.filter((x) => x.conf === conf).map((x) => x.alert);
       if (alerts.length) await hub.alert(all, conf, alerts);
     }
@@ -1206,13 +1375,14 @@ export function createApp(deps: Deps) {
         await limit(`login-ip:${ip}`, 100, 15);
       } else if (path === "/auth/signup") await limit(`signup:${ip}`, 30, 60);
       else if (path === "/auth/forgot" || path === "/auth/reset") await limit(`reset:${ip}`, 10, 60);
+      else if (path.startsWith("/auth/signin/")) await limit(`signin:${ip}`, 150, 15);
       else if (path === "/setup") await limit(`setup:${ip}`, 10, 15);
       else if (path === "/quote") await limit(`quote:${ip}`, 60, 15);
       else if (path === "/contact") await limit(`contact:${ip}`, 8, 60);
 
       // Checked before the write lock, because it waits for another service.
       if (req.method === "POST" && ["/auth/signup", "/auth/forgot", "/contact"].includes(path)) await human(slug, req.body);
-      const outbox: Outbox = { mail: [], alerts: [] };
+      const outbox: Outbox = { mail: [], texts: [], alerts: [] };
       // Login only adds a session, and hashing is slow, so it does not hold the write lock.
       const unlocked = req.method === "GET" || hit.r.slow || (path === "/auth/login" && deps.mode === "live");
       const run = async (all: Store): Promise<Response> => {
@@ -1227,7 +1397,7 @@ export function createApp(deps: Deps) {
         if (access === "site" ? !user!.admin : access !== "public" && access !== "user" && !can(user!.role, access)) throw new HttpError(403, "Your role does not allow this");
         // Acting in a conference makes someone part of it.
         if (user && !unlocked && !/^\/(auth|me|site|notifications)\b/.test(path) && !(await s.get("members", user.id))) await setRole(s, user.id, "member");
-        const c: Ctx = { s, all, conf, base: pathOf(conf), body: req.body, params: hit.params, user, me: user!, settings: await loadSettings(s), tokenId, outbox, canMail: mailCheck(all, conf.id) };
+        const c: Ctx = { s, all, conf, base: pathOf(conf), body: req.body, params: hit.params, user, me: user!, settings: await loadSettings(s), tokenId, outbox, ...checks(all, conf.id) };
         const body = await hit.r.run(c);
         return { status: 200, body, setToken: c.setToken };
       };

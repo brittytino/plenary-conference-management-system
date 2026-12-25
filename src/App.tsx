@@ -65,6 +65,7 @@ export function App() {
             <Route path="contact" element={<Site.Contact />} />
             <Route path="verify/:code?" element={<Site.Verify />} />
             <Route path="login" element={<Auth.Login />} />
+            <Route path="signin/callback" element={<Auth.Callback />} />
             <Route path="signup" element={<Auth.Signup />} />
             <Route path="forgot" element={<Auth.Forgot />} />
             <Route path="reset" element={<Auth.Reset />} />

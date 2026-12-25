@@ -12,7 +12,9 @@ import { Head } from "./Dashboard";
 
 const GROUPS = [
   { kind: "email", title: "Email", text: "Sends confirmations, decisions and password links. If one provider fails, the next one takes over." },
+  { kind: "message", title: "SMS and WhatsApp", text: "Sends short updates to people who give their number and agree to it. If one provider fails, the next one takes over. These services charge for each message." },
   { kind: "payment", title: "Online payments", text: "Attendees choose between all providers that are on. UPI codes and bank transfer need no provider and are in the settings." },
+  { kind: "signin", title: "Sign in with other accounts", text: "Adds buttons to the sign-in page, next to email and password. This applies to every conference on the server." },
   { kind: "alert", title: "Alerts and automation", text: "Tells your team or your own systems about registrations, papers and messages." },
   { kind: "captcha", title: "Spam protection", text: "Checks that a person fills in the sign-up, contact and password forms. One provider is enough." },
   { kind: "analytics", title: "Visitor statistics", text: "Counts visits to the public pages. The dashboard and personal links are never tracked." },
@@ -30,7 +32,7 @@ export function IntegrationsPage() {
       <p className="-mt-2 mb-6 max-w-[68ch] text-lg text-muted">Connect the services you already use, with your own accounts and keys.</p>
       {isDemo() && <p className="mb-6 max-w-3xl rounded-3xl bg-tile px-6 py-4 font-semibold">The demo does not contact any service and does not keep keys. Please do not enter real ones.</p>}
       {!data.canSave && <p className="mb-6 max-w-3xl rounded-3xl bg-wait/10 px-6 py-4 font-semibold text-wait">Add a SECRET_KEY to the server's .env file and restart it. It encrypts the keys you enter here. Create one with: openssl rand -hex 32</p>}
-      {!isDemo() && !data.origin && <p className="mb-6 max-w-3xl rounded-3xl bg-wait/10 px-6 py-4 font-semibold text-wait">Set SITE_URL in the server's .env file. Email and online payments need it for their links.</p>}
+      {!isDemo() && !data.origin && <p className="mb-6 max-w-3xl rounded-3xl bg-wait/10 px-6 py-4 font-semibold text-wait">Set SITE_URL in the server's .env file. Email, messages, online payments and signing in need it for their links.</p>}
       {GROUPS.map((g) => (
         <section key={g.kind} aria-labelledby={`g-${g.kind}`} className="mb-12">
           <h2 id={`g-${g.kind}`} className="text-2xl font-bold">{g.title}</h2>
@@ -48,13 +50,13 @@ function Card({ plugin: p, rows, data, onOpen }: { plugin: PluginInfo; rows: Int
   const { me } = useBoot();
   const { run } = useAct();
   const locked = p.siteOnly && !me!.admin;
-  const mail = p.kind === "email" && data.list.filter((x) => x.on && data.plugins.find((y) => y.id === x.plugin)?.kind === "email");
+  const queue = (p.kind === "email" || p.kind === "message") && data.list.filter((x) => x.on && data.plugins.find((y) => y.id === x.plugin)?.kind === p.kind);
   return (
     <li className="card flex flex-col p-6">
       <h3 className="text-xl font-bold">{p.name}</h3>
       <p className="mt-1 text-muted">{p.about}</p>
       {rows.map((r) => {
-        const peers = mail ? mail.filter((x) => x.level === r.level) : [];
+        const peers = queue ? queue.filter((x) => x.level === r.level) : [];
         return (
           <div key={r.level} className="mt-4 rounded-2xl bg-raised p-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-bold">{scope[r.level]}</span><Pill tone={r.problem ? "bad" : r.on ? "good" : "plain"}>{r.problem ? "Problem" : r.on ? "On" : "Off"}</Pill></div>
@@ -80,7 +82,7 @@ function Setup({ plugin: p, level, data, onDone }: Open & { data: Integrations; 
   const [scopeNow, setScope] = useState<Level>(level ?? (me!.admin ? "server" : "conference"));
   const defaults = Object.fromEntries(p.fields.map((f) => [f.key, f.default ?? (f.type === "checks" ? [] : "")]));
   const fields: Field[] = [
-    ...(me!.admin && !row ? [{ key: "$level", label: "Use it for", type: "select" as const, options: [{ value: "server", label: "Every conference on this server" }, { value: "conference", label: "This conference only" }], hint: p.kind === "email" ? "Password links for people in several conferences only go through a provider for every conference" : undefined }] : []),
+    ...(me!.admin && !row && p.kind !== "signin" ? [{ key: "$level", label: "Use it for", type: "select" as const, options: [{ value: "server", label: "Every conference on this server" }, { value: "conference", label: "This conference only" }], hint: p.kind === "email" ? "Password links for people in several conferences only go through a provider for every conference" : undefined }] : []),
     ...p.fields.map((f): Field => {
       const saved = f.secret && row?.has.includes(f.key);
       return { key: f.key, label: f.label, type: f.secret ? "password" : f.type, options: f.options, half: f.half, required: f.required && !saved, autoComplete: "off", hint: saved ? "Saved. Leave it empty to keep it." : f.hint };
@@ -91,10 +93,11 @@ function Setup({ plugin: p, level, data, onDone }: Open & { data: Integrations; 
   return (
     <>
       {p.help && <p className="-mt-2 mb-5"><a href={p.help} target="_blank" rel="noreferrer" className="font-bold underline underline-offset-4">Where to find these details</a></p>}
+      {p.kind === "signin" && <div className="mb-6 rounded-2xl bg-raised p-4"><p className="font-bold">Redirect address</p><p className="mt-1 text-sm text-muted">Add this address at the provider, exactly as it is here.</p><p className="mt-2 select-all break-all text-sm font-semibold">{data.origin || location.origin}/signin/callback</p></div>}
       {p.currencies && <p className="mb-5 text-muted">Shown for tickets in {p.currencies.join(", ")}.</p>}
       <Form fields={fields} initial={{ ...defaults, ...(row?.values ?? {}), $on: row?.on ?? true, $level: scopeNow } as Values} submit="Save" onValues={(v) => { if (v.$level) setScope(v.$level as Level); }}
         onSubmit={async ({ $on, $level, ...values }) => {
-          await api("PUT", `/integrations/${p.id}`, { level: level ?? $level, on: $on, values });
+          await api("PUT", `/integrations/${p.id}`, { level: level ?? $level ?? "server", on: $on, values });
           await qc.invalidateQueries();
           toast.success(p.kind === "analytics" ? "Saved" : "Saved. Test it to be sure it works.");
           onDone();

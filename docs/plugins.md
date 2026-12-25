@@ -7,6 +7,8 @@ Everything that connects Plenary to an outside service is a plugin. Administrato
 | Purpose | Providers |
 | :-- | :-- |
 | Email | Gmail, Brevo, Resend, SendGrid, Mailgun, Postmark, Mailjet, Zoho ZeptoMail, Amazon SES, any mail server (SMTP), any email API |
+| SMS and WhatsApp | WhatsApp through Meta, Twilio or Gupshup, SMS through MSG91, Twilio, Vonage or Plivo, any message API |
+| Sign in with | Google, Microsoft, ORCID, GitHub, your institution (OpenID Connect) |
 | Online payments | Razorpay, Stripe, PhonePe, Cashfree, PayPal, Mollie, Paystack |
 | Alerts and automation | Slack, Discord, Google Chat, Telegram, webhook (also for Zapier, Make and n8n) |
 | Spam protection | Cloudflare Turnstile, hCaptcha, Google reCAPTCHA v2 |
@@ -18,12 +20,40 @@ UPI QR codes and bank transfer are part of Plenary and need no provider.
 
 - **Every conference or one.** Site administrators choose whether a provider is for every conference on the server or only this one. Administrators of a single conference can add providers for their own.
 - **Email** goes through the first provider in the list. If it fails, the next one takes over. A conference's own providers come first, then the server's.
+- **SMS and WhatsApp** work the same way. Only people who enter their number and tick the box get them.
+- **Sign-in** is always for the whole server, because people keep one account for all its conferences.
 - **Payments:** attendees see all providers that are on and take the currency of their ticket. A conference with its own payment provider does not use the server's.
 - **Alerts** go to all of them, for the events you choose.
 - **Password links** for people who belong to several conferences, and for site administrators, only go through a provider for every conference. Otherwise the owner of one conference's email account could open other people's accounts.
 - Plugins that contact any address you type, such as SMTP or a webhook, can only be set up by a site administrator.
 
 Use **Test** after saving. If a provider stops working, its card shows the last problem.
+
+## SMS and WhatsApp
+
+Once a provider is on, the registration form and the profile ask for an optional mobile number. People who agree get short versions of their personal notifications, such as a confirmed place or a decision on a paper. For updates that you send to a group, tick **Also send by SMS or WhatsApp**. Every message costs money at your provider.
+
+**WhatsApp** only lets organizations start a conversation with a template it has approved. Create one in the category *Utility* with four blanks, in this order, and enter its name in Plenary:
+
+```
+Hello {{1}}, news from {{2}}: {{3}} Open {{4}} for details.
+```
+
+The blanks are the person's name, the conference, the news and a link.
+
+**SMS in India** needs a sender and a template registered under the DLT rules. With MSG91, create a template that uses `##var1##` for the name, `##var2##` for the conference, `##var3##` for the title and `##var4##` for the link. DLT also requires links to be approved, so leave `##var4##` out if yours is not. Other countries have their own rules for sender names.
+
+## Signing in with Google and others
+
+1. Create an OAuth client at the provider: [Google](https://console.cloud.google.com/apis/credentials) (type *Web application*), [Microsoft Entra](https://entra.microsoft.com), [ORCID](https://orcid.org/developer-tools) or [GitHub](https://github.com/settings/developers).
+2. Add the redirect address that Plenary shows, such as `https://conference.example.org/signin/callback`. One address serves all conferences on the server.
+3. Enter the client ID and secret under **Dashboard → Integrations** and press **Test**.
+
+For Google, also publish the app on the consent screen, or only your test users can sign in.
+
+- New people get an account straight away. ORCID does not share email addresses, so they are asked for one.
+- Someone who already has an account with a password signs in with it once and connects the other account under **Profile**. Plenary does not join accounts by email alone, because someone else could have signed up with that address first.
+- If you remove a provider, people who only used that one can choose a password through **Forgot password?**.
 
 ## Keys
 
@@ -63,7 +93,7 @@ Put a file that ends in `.mjs` in the `plugins` folder next to `docker-compose.y
 ```js
 export default {
   id: "my-mail",                 // never change it later
-  kind: "email",                 // email, payment, alert, captcha or analytics
+  kind: "email",                 // email, message, payment, signin, alert, captcha or analytics
   name: "My mail service",
   about: "One line for the card.",
   help: "https://example.org/keys",
@@ -95,6 +125,8 @@ What each kind provides:
 | Kind | Provides |
 | :-- | :-- |
 | `email` | `connect()` returns `send(emails)`, which returns the emails that failed |
+| `message` | `connect()` returns `send({ to, name, conference, title, text, link })`, which throws when the message was not accepted |
+| `signin` | `connect()` returns `begin({ state, nonce, challenge, redirectUri })` → the address of the sign-in page, `finish({ code, verifier, nonce, redirectUri })` → `{ id, name, email, verified }`, and optionally `check()`. Set `verified` only if the provider has checked the email, and check the nonce if you use an ID token |
 | `payment` | `connect()` returns `create(order)` → `{ id, url }`, `status(id)` → `{ paid, minor, currency }` and `check()`. Optional: `currencies`, `webhookId(body)`, `webhookEvent` |
 | `alert` | `connect()` returns `send(alert)`. The choice of events is added for you |
 | `captcha` | `widget: { script, global }`, a `siteKey` field, and `connect()` returns `verify(token)` → `{ ok }` |
