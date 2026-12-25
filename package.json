@@ -2,6 +2,18 @@
   "name": "plenary",
   "version": "1.0.0",
   "description": "Open-source, self-hosted conference management: website, call for papers, peer review, registration, payments, check-in and certificates.",
+  "keywords": [
+    "conference-management-system",
+    "event-management",
+    "call-for-papers",
+    "peer-review",
+    "self-hosted"
+  ],
+  "homepage": "https://github.com/brittytino/plenary-conference-management-system",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brittytino/plenary-conference-management-system.git"
+  },
   "license": "MIT",
   "type": "module",
   "engines": {
