@@ -61,7 +61,7 @@ export function Overview() {
     <>
       <Head title="Overview"><LinkButton to="/dashboard/content?add=sessions" className="hidden sm:inline-flex">New session</LinkButton></Head>
       <Checklist />
-      <div className="grid gap-6 xl:grid-cols-[1fr_1fr_0.98fr]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.98fr)]">
         <section className="accent flex flex-col rounded-card p-7 text-white">
           <h2 className="text-lg font-bold tracking-normal">Registrations</h2>
           <p className="nums text-5xl font-extrabold tracking-tight">{regs.length.toLocaleString("en")}</p>
