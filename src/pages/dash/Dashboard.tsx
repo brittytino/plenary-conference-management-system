@@ -1,6 +1,6 @@
 import { root } from "@/lib/root";
 import * as RD from "@radix-ui/react-dialog";
-import { Award, BadgeIndianRupee, Bell, CalendarDays, ContactRound, History, Expand, FileText, Gauge, Globe, IdCard, LogOut, Mail, LayoutGrid, Menu, PanelsTopLeft, ScanLine, ScrollText, Search, Settings2, Star, Ticket, UserRound, Users, type LucideIcon } from "lucide-react";
+import { Award, BadgeIndianRupee, Bell, CalendarDays, ContactRound, History, Expand, FileText, Gauge, Globe, IdCard, LogOut, Mail, LayoutGrid, Menu, PanelsTopLeft, Plug, ScanLine, ScrollText, Search, Settings2, Star, Ticket, UserRound, Users, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Spinner } from "@/App";
@@ -16,6 +16,7 @@ import { ContentPage } from "./Content";
 import { Badges, Certificates, InvoicePage, LetterPage } from "./Documents";
 import { ActivityPage, Reports } from "./Reports";
 import { ServerPage } from "./Server";
+import { IntegrationsPage } from "./Integrations";
 import { conference } from "@/lib/base";
 import { can, isStaff, type Cap } from "@shared/roles";
 
@@ -31,6 +32,7 @@ const organize: Item[] = [
   { to: "/dashboard/content", label: "Website content", icon: PanelsTopLeft, cap: "content" },
   { to: "/dashboard/messages", label: "Messages", icon: Mail, cap: "messages" },
   { to: "/dashboard/settings", label: "Settings", icon: Settings2, cap: "admin" },
+  { to: "/dashboard/integrations", label: "Integrations", icon: Plug, cap: "admin" },
   { to: "/dashboard/activity", label: "Activity log", icon: History, cap: "admin" },
 ];
 const reviews: Item = { to: "/dashboard/reviews", label: "My reviews", icon: Star };
@@ -55,9 +57,9 @@ function Rail({ items, wide, onNavigate }: { items: Item[][]; wide: boolean; onN
       <Link to="/" aria-label="Conference website" onClick={onNavigate} className={cn("flex shrink-0 py-6", wide ? "px-9" : "justify-center")}><Logo className="h-11" /></Link>
       <nav aria-label="Dashboard" className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden [scrollbar-width:none]">
         {items.map((group, i) => (
-          <ul key={i} className={cn("space-y-1 px-4", i && "mt-3 border-t border-white/15 pt-3")}>
+          <ul key={i} className={cn("space-y-1 px-4 [@media(max-height:959px)]:space-y-0.5", i && "mt-3 border-t border-white/15 pt-3")}>
             {group.map((it) => (
-              <li key={it.to}><NavLink to={it.to} end={it.end} onClick={onNavigate} aria-label={it.label} {...hint(it.label)} className={({ isActive }) => cn("relative flex h-[42px] items-center gap-4 [@media(max-height:1099px)]:h-[36px] rounded-full transition", wide ? "px-5" : "justify-center", isActive ? "bg-[#a3a39d] text-[#10131f]" : "text-white/85 hover:bg-white/10")}>
+              <li key={it.to}><NavLink to={it.to} end={it.end} onClick={onNavigate} aria-label={it.label} {...hint(it.label)} className={({ isActive }) => cn("relative flex h-[42px] items-center gap-4 [@media(max-height:1099px)]:h-[36px] [@media(max-height:959px)]:h-[31px] rounded-full transition", wide ? "px-5" : "justify-center", isActive ? "bg-[#a3a39d] text-[#10131f]" : "text-white/85 hover:bg-white/10")}>
                 {({ isActive }) => <><it.icon size={20} aria-hidden />{wide ? <span className="font-bold">{it.label}</span> : isActive && <span className="absolute right-2.5 h-1.5 w-1.5 rounded-full bg-[#10131f]" />}</>}
               </NavLink></li>
             ))}
@@ -173,6 +175,7 @@ export default function Dashboard() {
             {has("admin") && <>
               <Route path="people" element={<Org.People />} />
               <Route path="settings" element={<Org.SettingsPage />} />
+              <Route path="integrations" element={<IntegrationsPage />} />
               <Route path="activity" element={<ActivityPage />} />
             </>}
             {me!.admin && <Route path="server" element={<ServerPage />} />}

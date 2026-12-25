@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createApp, type App } from "../shared/app.js";
-import { mailerFromEnv } from "./email.js";
-import { providersFromEnv } from "./payments.js";
+import { loadPlugins, presetsFromEnv } from "./plugins.js";
 import { connect, postgresStore } from "./postgres.js";
+import { createTools } from "./tools.js";
 
 const COOKIE = "plenary_session";
 const MAX_BODY = 4_400_000; // just under Vercel's request limit
@@ -18,8 +18,10 @@ export function getApp(env: NodeJS.ProcessEnv): Promise<App> | null {
       mode: "live",
       setupToken: env.SETUP_TOKEN,
       origin: origin || undefined,
-      sendEmails: mailerFromEnv(env),
-      payments: providersFromEnv(env),
+      plugins: await loadPlugins(env.PLUGINS_DIR || "plugins"),
+      presets: presetsFromEnv(env),
+      tools: createTools(),
+      secretKey: env.SECRET_KEY || undefined,
       background: !env.VERCEL,
     });
   })();
@@ -41,6 +43,8 @@ async function readBody(req: IncomingMessage & { body?: unknown }): Promise<unkn
     raw = Buffer.concat(chunks);
   }
   if (Buffer.isBuffer(raw)) raw = raw.toString("utf8");
+  // Some payment providers call us with a form instead of JSON.
+  if (typeof raw === "string" && req.headers["content-type"]?.startsWith("application/x-www-form-urlencoded")) return Object.fromEntries(new URLSearchParams(raw));
   if (typeof raw === "string") return raw ? JSON.parse(raw) : undefined;
   return raw;
 }

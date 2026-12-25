@@ -4,7 +4,7 @@ import type { Store } from "./store.js";
 /** The first conference. It lives at the root address and its collections have no prefix. */
 export const MAIN: ConferenceRecord = { id: "main", createdAt: "", slug: "main", listed: true };
 /** Shared by every conference on the server. Everything else belongs to one conference. */
-const SHARED = new Set(["users", "sessions_auth", "resets", "limits", "conferences", "site", "payments"]);
+const SHARED = new Set(["users", "sessions_auth", "resets", "limits", "conferences", "site", "payments", "server_integrations", "server_integration_problems"]);
 export const prefixOf = (id: string) => (id === MAIN.id ? "" : `${id}/`);
 
 /**

@@ -27,12 +27,14 @@ services:
       TRUST_PROXY: "1" # only the web service can reach this container
       SETUP_TOKEN: ${SETUP_TOKEN:?Run ./docker/setup.sh first}
       SITE_URL: ${SITE_URL:?Run ./docker/setup.sh first}
+      SECRET_KEY: ${SECRET_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
       SMTP_URL: ${SMTP_URL:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+    volumes: ["./plugins:/app/plugins:ro"] # your own plugins, see docs/plugins.md
     depends_on:
       db: { condition: service_healthy }
 

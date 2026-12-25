@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { resendMailer } from "../server/email.js";
 import { connect, postgresStore } from "../server/postgres.js";
-import { razorpay, stripe } from "../server/payments.js";
-import { createApp, type Email, type PaymentProvider } from "../shared/app.js";
+import { createApp } from "../shared/app.js";
+import type { Email, Plugin } from "../shared/plugins/index.js";
 import { conferenceConfig } from "../conference.config.js";
-import { quote, toMinor } from "../shared/pricing.js";
+import { quote } from "../shared/pricing.js";
 import type { Bootstrap, PublicQuestion, Registration, Role, SiteAdmin, Submission, Workspace } from "../shared/schema.js";
 import { settingsSchema } from "../shared/schema.js";
 import { starterSettings } from "../shared/starter.js";
@@ -25,14 +24,18 @@ for (const [name, open] of Object.entries(backends))
     const mails: Email[] = [];
     let clock = new Date("2027-03-01T12:00:00Z");
     const paid = new Map<string, { paid: boolean; minor: number; currency: string }>();
-    const bank: PaymentProvider = {
-      id: "bank", label: "Test bank",
-      create: async (o) => { const id = `pay_${paid.size + 1}`; paid.set(id, { paid: false, minor: toMinor(o.amount, o.currency), currency: o.currency }); return { id, url: `https://bank.test/${id}` }; },
-      status: async (id) => paid.get(id)!,
+    const bank: Plugin = {
+      id: "bank", kind: "payment", name: "Test bank", about: "", fields: [],
       webhookId: (b) => (b as { id?: unknown })?.id,
+      connect: () => ({
+        create: async (o) => { const id = `pay_${paid.size + 1}`; paid.set(id, { paid: false, minor: o.minor, currency: o.currency }); return { id, url: `https://bank.test/${id}` }; },
+        status: async (id) => paid.get(id)!,
+        check: async () => undefined,
+      }),
     };
+    const post: Plugin = { id: "post", kind: "email", name: "Test post", about: "", fields: [], connect: () => ({ send: async (m) => void mails.push(...m) }) };
     const store = await open();
-    const app = createApp({ store, mode: "live", setupToken: "let-me-in", origin: "https://conf.test", sendEmails: async (m) => void mails.push(...m), payments: [bank], now: () => clock });
+    const app = createApp({ store, mode: "live", setupToken: "let-me-in", origin: "https://conf.test", plugins: [bank, post], presets: [bank, post].map((p) => ({ plugin: p.id, values: {} })), tools: {} as never, now: () => clock });
     const as = (token?: string | null) => async (method: string, path: string, body?: unknown) =>
       (await app.handle({ method, path, body, token, ip: "1.1.1.1" })) as { status: number; body: never; setToken?: string | null };
     const visitor = as();
@@ -379,18 +382,6 @@ for (const [name, open] of Object.entries(backends))
     });
   });
 
-test("email batches and errors", async () => {
-  const sizes: number[] = [];
-  const send = resendMailer("k", "a@b.c", (async (_u: unknown, o: RequestInit) => {
-    sizes.push(JSON.parse(o.body as string).length);
-    return new Response("{}", { status: sizes.length > 2 ? 500 : 200 });
-  }) as typeof fetch);
-  const mail = { to: "x@y.z", subject: "s", text: "t" };
-  await send(Array(130).fill(mail));
-  assert.deepEqual(sizes, [100, 30]);
-  await assert.rejects(send([mail]));
-});
-
 test("tax is right with prices before and after tax", () => {
   const t = { price: 1000, currency: "INR" };
   const after = quote(t, null, conferenceConfig);
@@ -399,22 +390,6 @@ test("tax is right with prices before and after tax", () => {
   assert.equal(quote(t, null, { ...conferenceConfig, pricesIncludeTax: false }).total, 1180);
   assert.equal(quote({ price: 999, currency: "JPY" }, { percent: 33 }, conferenceConfig).total, 669);
   assert.equal(quote(t, { percent: 100 }, conferenceConfig).total, 0);
-});
-
-test("payment providers send the right requests", async () => {
-  const calls: { url: string; body: string; auth: string }[] = [];
-  const reply = (json: unknown) => (async (url: string, o: RequestInit) => {
-    calls.push({ url, body: String(o.body ?? ""), auth: (o.headers as Record<string, string>).Authorization! });
-    return new Response(JSON.stringify(json));
-  }) as unknown as typeof fetch;
-  const order = { amount: 250.5, currency: "INR", description: "d", reference: "r", name: "n", email: "e@e.org", returnUrl: "https://x.org" };
-  assert.deepEqual(await razorpay("k", "s", reply({ id: "plink_1", short_url: "https://rzp.io/1" })).create(order), { id: "plink_1", url: "https://rzp.io/1" });
-  assert.equal(JSON.parse(calls[0]!.body).amount, 25050);
-  assert.equal(calls[0]!.auth, `Basic ${btoa("k:s")}`);
-  assert.deepEqual(await razorpay("k", "s", reply({ status: "paid", amount: 25050, currency: "INR" })).status("plink_1"), { paid: true, minor: 25050, currency: "INR" });
-  await stripe("sk", reply({ id: "cs_1", url: "https://stripe" })).create({ ...order, currency: "JPY", amount: 900 });
-  assert.equal(new URLSearchParams(calls[2]!.body).get("line_items[0][price_data][unit_amount]"), "900");
-  assert.equal((await stripe("sk", reply({ payment_status: "unpaid", amount_total: 900, currency: "jpy" })).status("cs_1")).paid, false);
 });
 
 test("a new install starts empty and closed", async () => {

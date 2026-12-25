@@ -73,9 +73,10 @@ export function TicketPage() {
   );
 }
 function Pay({ r, link }: { r: Registration; link?: string }) {
-  const { settings: s, payments } = useBoot();
+  const { settings: s, payments: all } = useBoot();
   const { run, busy } = useAct();
   const { currency } = r.quote;
+  const payments = all.filter((p) => !p.currencies || p.currencies.includes(currency));
   const amount = fmtMoney(r.price, currency);
   const upi = s.upiId && currency === "INR" ? `upi://pay?${new URLSearchParams({ pa: s.upiId, pn: s.legalName || s.name, am: r.price.toFixed(2), cu: "INR", tn: r.code }).toString().replace(/\+/g, "%20")}` : "";
   return (

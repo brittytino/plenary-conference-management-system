@@ -21,15 +21,10 @@ SITE_URL=$url
 # Created for you. Keep them private.
 POSTGRES_PASSWORD=$(secret)
 SETUP_TOKEN=$token
+# Protects the keys of email, payment and other providers. Without it they must be entered again.
+SECRET_KEY=$(secret)
 
-# Email through any mail server. Special characters in the password must be URL-encoded.
-# SMTP_URL=smtps://user:password@smtp.example.org:465
-# EMAIL_FROM=Conference <hello@example.org>
-
-# Online payments. Fill in one or both. Without them, people pay by UPI or bank transfer.
-# RAZORPAY_KEY_ID=
-# RAZORPAY_KEY_SECRET=
-# STRIPE_SECRET_KEY=
+# Set up email, online payments and other services in the dashboard, under Integrations.
 ENV
 echo
 echo "Saved .env. Next:"

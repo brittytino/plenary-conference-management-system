@@ -39,6 +39,16 @@ try {
   await page.goto("/demo/dashboard");
   await page.getByLabel("Conference", { exact: true }).selectOption({ label: "Harbour Health 2028" });
   await page.waitForURL("**/demo/e/harbour-health/dashboard");
+  await page.goto("/demo/dashboard/integrations");
+  await page.getByRole("button", { name: "Set up Brevo" }).click();
+  await page.getByLabel("API key").fill("typed-in-the-demo");
+  await page.getByLabel("Send from").fill("Demo <demo@example.org>");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("Saved. Test it").waitFor();
+  await page.getByRole("button", { name: "Test", exact: true }).click();
+  await page.getByText("The demo does not contact other services").waitFor();
+  const kept = await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open("plenary-demo", 1); r.onsuccess = () => { const g = r.result.transaction("kv").objectStore("kv").getAll(); g.onsuccess = () => ok(JSON.stringify(g.result)); }; }));
+  assert.ok(kept.includes("demo@example.org") && !kept.includes("typed-in-the-demo"), "the demo keeps no keys");
   await page.goto("/demo/conferences");
   await page.getByRole("link", { name: /Meridian 2027/ }).click();
   await page.getByRole("heading", { name: "Meridian 2027", level: 1 }).waitFor();

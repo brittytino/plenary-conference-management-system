@@ -37,25 +37,19 @@ Edit `.env`, then run `docker compose up -d`.
 | `SITE_ADDRESS`, `SITE_URL` | The domain, and the full address used in links |
 | `SETUP_TOKEN` | Needed once, to create the first administrator |
 | `POSTGRES_PASSWORD` | Set on the first start. Changing it later does not change the database |
-| `SMTP_URL`, `EMAIL_FROM` | Email through any mail server |
-| `RESEND_API_KEY` | An alternative to `SMTP_URL` |
-| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Razorpay: UPI, cards, net banking |
-| `STRIPE_SECRET_KEY` | Stripe: cards in many currencies |
+| `SECRET_KEY` | Encrypts the keys of email, payment and other providers. Keep it with your backups |
 | `HTTP_PORT`, `HTTPS_PORT` | Other ports for the web server |
 | `PLENARY_IMAGE` | Another image or a fixed version |
 
-Email and payment settings apply to every conference on the server.
+### Email, payments and other services
 
-### Online payments
+Set these up under **Dashboard → Integrations**: email through Gmail, Brevo, Resend, your own mail server and others, payments through Razorpay, Stripe, PhonePe, PayPal and others, alerts, spam protection and visitor statistics. [Integrations and plugins](plugins.md) explains them, and how to add your own.
 
-A payment is confirmed when the attendee returns to the site. To also catch people who close the page, add a webhook at the provider:
+Set up email first, for every conference. Without it, people cannot reset their own passwords.
 
-| Provider | Address | Event |
-| :-- | :-- | :-- |
-| Razorpay | `https://your-domain/api/webhooks/razorpay` | `payment_link.paid` |
-| Stripe | `https://your-domain/api/webhooks/stripe` | `checkout.session.completed` |
+A payment is confirmed when the attendee returns to the site. To also catch people who close the page, add the webhook address that the provider's settings show. Your payment account must allow the currencies you sell in. Try a payment in the provider's test mode before you open registration.
 
-Your payment account must allow the currencies you sell in. Try a payment in the provider's test mode before you open registration.
+If you prefer files, these lines in `.env` also work, for every conference: `EMAIL_FROM` with `SMTP_URL` or `RESEND_API_KEY`, `RAZORPAY_KEY_ID` with `RAZORPAY_KEY_SECRET`, and `STRIPE_SECRET_KEY`.
 
 ## Several conferences
 
@@ -113,9 +107,9 @@ location / {
 | The site does not open | `docker compose ps`, then `docker compose logs web app` |
 | No HTTPS certificate | Check that the DNS points here and that ports 80 and 443 are open |
 | Locked out of the administrator account | `docker compose exec app node server.cjs admin you@example.org` prints a link to choose a new password |
-| Emails do not arrive | `docker compose logs app` shows what the mail server answered |
+| Emails do not arrive | **Dashboard → Integrations** shows the last problem and has a test button |
 | Monitoring | `/api/health` answers 200 when the app and database work |
 
 ## Privacy
 
-Plenary sends no usage data anywhere. It contacts only the mail and payment services you set up. The privacy page in each conference is yours to write.
+Plenary sends no usage data anywhere. It contacts only the services you set up under Integrations. The privacy page in each conference is yours to write.

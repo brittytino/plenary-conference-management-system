@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { conferenceConfig } from "../conference.config.js";
 import { hashPassword, newId, randomToken, safeEqual, sha256, ticketCode, verifyPassword } from "./crypto.js";
+import { createIntegrations, FieldError, type Active, type Integrations } from "./integrations.js";
+import { type Alert, type Email, type EmailPlugin, type PaymentPlugin, type Plugin, type Tools, type Values } from "./plugins/index.js";
 import { quote, saleState, toMinor } from "./pricing.js";
 import { can, isStaff, ROLE_INFO, type Cap } from "./roles.js";
 import * as S from "./schema.js";
@@ -19,28 +21,21 @@ export class HttpError extends Error {
   }
 }
 
-export interface Email {
-  to: string;
-  subject: string;
-  text: string;
-}
-export interface PaymentProvider {
-  id: string;
-  label: string;
-  create(o: { amount: number; currency: string; description: string; reference: string; name: string; email: string; returnUrl: string }): Promise<{ id: string; url: string }>;
-  status(id: string): Promise<{ paid: boolean; minor: number; currency: string }>;
-  /** Finds our payment id in a webhook. The status is then fetched, never trusted. */
-  webhookId(body: unknown): unknown;
-}
 export interface Deps {
-  payments?: PaymentProvider[];
   store: Store;
   mode: "live" | "demo";
   /** Secret that authorizes creating the first organizer. */
   setupToken?: string;
   /** Trusted public address of the site, used in links. */
   origin?: string;
-  sendEmails?: (emails: Email[]) => Promise<void>;
+  /** Everything that can be connected, see shared/plugins. */
+  plugins?: Plugin[];
+  /** Plugins set up in the server's settings file, for every conference. */
+  presets?: { plugin: string; values: Values }[];
+  /** How plugins reach other services. */
+  tools?: Tools;
+  /** Encrypts the keys that administrators enter. */
+  secretKey?: string;
   now?: () => Date;
   /** True on a long-running server, where emails can go out after the response. */
   background?: boolean;
@@ -69,6 +64,7 @@ interface Doc<T> extends S.Rec {
 interface Payment extends S.Rec {
   conference: string;
   provider: string;
+  level?: "conference" | "server" | "env";
   registrationId: string;
   minor: number;
   currency: string;
@@ -78,6 +74,12 @@ interface Payment extends S.Rec {
 interface StoredFile extends S.Rec {
   name: string;
   data: string;
+}
+/** Sent after the change is saved. */
+interface Outbox {
+  /** `account` marks links that open an account, which only the server's own provider may carry. */
+  mail: { conf: string; account: boolean; email: Email }[];
+  alerts: { conf: string; alert: Alert }[];
 }
 interface Ctx {
   /** This conference. */
@@ -93,7 +95,9 @@ interface Ctx {
   /** Address of this conference: "" or "/e/slug". */
   base: string;
   tokenId: string | null;
-  mail: Email[];
+  outbox: Outbox;
+  /** Whether emails can go out for this conference. */
+  canMail: () => Promise<boolean>;
   setToken?: string | null;
 }
 type Access = "public" | "user" | "site" | Cap;
@@ -111,7 +115,11 @@ const SESSION_DAYS = 14;
 export function createApp(deps: Deps) {
   const now = deps.now ?? (() => new Date());
   const stamp = () => now().toISOString();
-  const emailEnabled = Boolean(deps.sendEmails && deps.origin);
+  const hub = createIntegrations({ plugins: deps.plugins ?? [], presets: deps.presets ?? [], tools: deps.tools, secretKey: deps.secretKey, demo: deps.mode === "demo", now: stamp });
+  const mailCheck = (all: Store, conf: string) => {
+    let known: Promise<boolean> | undefined;
+    return () => (known ??= deps.origin ? hub.active(all, conf, "email").then((x) => x.length > 0) : Promise.resolve(false));
+  };
   const routes: Route[] = [];
   const on = (method: string, path: string, access: Access, run: Route["run"], slow = false) =>
     routes.push({ method, access, run, slow, re: new RegExp(`^${path.replace(/:\w+/g, "([\\w-]+)")}$`) });
@@ -157,15 +165,21 @@ export function createApp(deps: Deps) {
   const log = (c: Ctx, text: string, actor = c.user?.name ?? "Visitor") =>
     c.s.put("activity", { id: newId(), createdAt: stamp(), actor, text } as S.Activity);
 
+  const post = (c: Ctx, email: Email, account = false) => c.outbox.mail.push({ conf: c.conf.id, account, email });
+  /** Tells the team's own tools, such as Slack or a webhook. */
+  const event = (c: Ctx, name: string, text: string, link: string, data: Record<string, unknown>) =>
+    c.outbox.alerts.push({ conf: c.conf.id, alert: { event: name, text, conference: c.settings.name, link: `${deps.origin ?? ""}${c.base}${link}`, at: stamp(), data } });
+
   async function notify(c: Ctx, users: S.User[], title: string, body: string, link: string) {
     await c.s.putMany(
       "notifications",
       users.map((u) => ({ id: newId(), createdAt: stamp(), userId: u.id, title, body, link, read: false }) as S.Notification),
     );
-    if (emailEnabled)
+    if (await c.canMail())
       for (const u of users)
-        c.mail.push({
+        post(c, {
           to: u.email,
+          replyTo: c.settings.contactEmail,
           subject: `${title} · ${c.settings.name}`,
           text: `Hello ${u.name},\n\n${body}\n\n${deps.origin}${c.base}${link}\n\n${c.settings.name}`,
         });
@@ -233,7 +247,9 @@ export function createApp(deps: Deps) {
   /* ---------- site ---------- */
 
   on("GET", "/bootstrap", "public", async (c): Promise<S.Bootstrap> => {
-    const [content, installed, site, list] = await Promise.all([loadContent(c.s), c.all.get("site", "installed"), loadSite(c.all), conferences(c.all)]);
+    const on = <K extends "payment" | "captcha" | "analytics">(kind: K) => hub.active(c.all, c.conf.id, kind);
+    const [content, installed, site, list, emailEnabled, payments, captchas, analytics] = await Promise.all([loadContent(c.s), c.all.get("site", "installed"), loadSite(c.all), conferences(c.all), c.canMail(), on("payment"), on("captcha"), on("analytics")]);
+    const captcha = captchas[0];
     const scheduleHidden = !c.settings.schedulePublished && !can(c.user?.role, "content");
     if (scheduleHidden) content.sessions = [];
     const papers = c.settings.papersPublished
@@ -244,7 +260,9 @@ export function createApp(deps: Deps) {
       : [];
     return {
       settings: c.settings, content, papers, me: c.user && strip(c.user), needsSetup: !installed, emailEnabled, scheduleHidden, site: { ...site, listed: list.filter((x) => x.listed).length },
-      payments: deps.origin ? (deps.payments ?? []).map(({ id, label }) => ({ id, label })) : [],
+      payments: deps.origin ? payments.map(({ plugin: p }) => ({ id: p.id, label: p.label ?? p.name, currencies: p.currencies })) : [],
+      captcha: captcha ? { ...captcha.plugin.widget, siteKey: String((await captcha.read().catch(() => ({}) as Values)).siteKey ?? "") } : null,
+      analytics: (await Promise.all(analytics.map(async (a) => a.read().then((v) => [{ id: a.plugin.id, ...a.plugin.script(v) }], () => [])))).flat(),
     };
   });
 
@@ -266,8 +284,9 @@ export function createApp(deps: Deps) {
   on("POST", "/contact", "public", async (c) => {
     const b = parse(S.contactSchema, c.body);
     await c.s.put("messages", { ...b, id: newId(), createdAt: stamp(), status: "new" } as S.Message);
-    if (emailEnabled)
-      c.mail.push({ to: c.settings.contactEmail, subject: `Contact form: ${b.subject}`, text: `${b.name} <${b.email}>\n\n${b.body}` });
+    event(c, "message.received", `New message from ${b.name}: ${b.subject}`, "/dashboard/messages", { name: b.name, email: b.email, subject: b.subject, message: b.body });
+    if (await c.canMail())
+      post(c, { to: c.settings.contactEmail, replyTo: b.email, subject: `Contact form: ${b.subject}`, text: `${b.name} <${b.email}>\n\n${b.body}` });
     return { ok: true };
   });
 
@@ -340,14 +359,15 @@ export function createApp(deps: Deps) {
     return token;
   }
   on("POST", "/auth/forgot", "public", async (c) => {
-    if (!emailEnabled) bad("Password emails are not set up on this site. Contact the organizers for a reset link.");
+    if (!(await c.canMail())) bad("Password emails are not set up on this site. Contact the organizers for a reset link.");
     const [user] = await c.s.find<S.User>("users", "email", parse(S.forgotSchema, c.body).email);
+    // The owner of a conference's email account could read the link, so it must not open other conferences too.
     if (user)
-      c.mail.push({
+      post(c, {
         to: user.email,
         subject: `Reset your ${c.settings.name} password`,
         text: `Hello ${user.name},\n\nUse this link within 2 hours to choose a new password:\n${deps.origin}${c.base}/reset#${await resetToken(c.s, user.id, 2)}\n\nIf you did not ask for this, ignore this email.`,
-      });
+      }, user.admin || (await joined(c.all, user.id, c.conf.id)).length > 0);
     return { ok: true };
   });
   on("POST", "/auth/reset", "public", async (c) => {
@@ -551,12 +571,15 @@ export function createApp(deps: Deps) {
     };
     await c.s.put("registrations", reg);
     await log(c, `registered for ${ticket.name}`);
+    if (!free) event(c, "registration.created", `${reg.badgeName} registered for ${ticket.name} and has not paid yet`, "/dashboard/registrations", about(reg));
+    else event(c, "registration.confirmed", `${reg.badgeName} registered for ${ticket.name}`, "/dashboard/registrations", about(reg));
     await notify(
       c, [c.me], free ? "Your place is confirmed" : "Registration received",
       free ? `Your ${ticket.name} ticket is ready.` : `Your code is ${reg.code}. ${c.settings.paymentInstructions}`, "/dashboard/ticket",
     );
     return reg;
   });
+  const about = (r: S.Registration) => ({ id: r.id, code: r.code, name: r.badgeName, email: r.email, affiliation: r.affiliation, country: r.country, ticket: r.ticketName, total: r.price, currency: r.quote.currency, status: r.status, invoice: r.invoice?.number ?? null });
   async function findCoupon(c: Ctx, code: string, ticketId: string) {
     if (!code) return null;
     const [x] = await c.s.find<S.Coupon>("coupons", "code", code);
@@ -584,6 +607,7 @@ export function createApp(deps: Deps) {
     }
     const next: S.Registration = { ...r, status: "confirmed", refunded: false, paidVia: r.price > 0 ? via : "", invoice };
     await c.s.put("registrations", next);
+    event(c, "registration.confirmed", `${r.badgeName}'s place is confirmed${invoice ? `, invoice ${invoice.number}` : ""}`, "/dashboard/registrations", about(next));
     const user = await c.s.get<S.User>("users", r.userId);
     if (user) await notify(c, [user], "Your place is confirmed", `Your ${r.ticketName} ticket is ready.${invoice ? ` Your invoice number is ${invoice.number}.` : ""}`, "/dashboard/ticket");
     return next;
@@ -600,25 +624,34 @@ export function createApp(deps: Deps) {
 
   /* ---------- online payments ---------- */
 
-  const provider = (id: string) => (deps.origin && deps.payments?.find((p) => p.id === id)) || bad("This payment method is not available", 404);
   on("POST", "/payments/:provider", "user", async (c) => {
-    const p = provider(c.params[0]!) as PaymentProvider;
+    const p = deps.origin ? (await hub.active(c.all, c.conf.id, "payment")).find((x) => x.plugin.id === c.params[0]) : undefined;
+    if (!p) return bad("This payment method is not available", 404);
     const r = await activeReg(c.s, c.me.id);
     if (r?.status !== "pending") return bad("There is no payment due");
-    const currency = r.quote.currency, minor = toMinor(r.price, currency);
-    const old = (await c.s.find<Payment>("payments", "registrationId", r.id)).find((x) => x.provider === p.id && x.minor === minor && !x.paid && now().getTime() - Date.parse(x.createdAt) < 20 * 60_000);
+    const { id, currencies } = p.plugin, currency = r.quote.currency, minor = toMinor(r.price, currency);
+    if (currencies && !currencies.includes(currency)) return bad(`${p.plugin.name} does not take ${currency}`);
+    const old = (await c.s.find<Payment>("payments", "registrationId", r.id)).find((x) => x.provider === id && (x.level ?? "env") === p.level && x.minor === minor && !x.paid && now().getTime() - Date.parse(x.createdAt) < 20 * 60_000);
     if (old) return { url: old.url };
-    const made = await p.create({ amount: r.price, currency, description: `${c.settings.name}: ${r.ticketName}`, reference: newId(), name: r.badgeName, email: r.email, returnUrl: `${deps.origin}${c.base}/dashboard/ticket?paid=1` }).catch((e) => {
-      console.error("Payment:", e);
+    const order = { amount: r.price, minor, currency, description: `${c.settings.name}: ${r.ticketName}`, reference: newId(), name: r.badgeName, email: r.email, returnUrl: `${deps.origin}${c.base}/dashboard/ticket?paid=1`, webhookUrl: `${deps.origin}/api${c.base}/webhooks/${id}` };
+    const made = await hub.connect(p, async (plugin, v, t) => {
+      const x = await plugin.connect(v, t).create(order);
+      if (!x.id || !/^https?:\/\//.test(x.url)) throw new Error("The answer has no payment page");
+      return x;
+    }).then(async (x) => { await hub.note(c.all, c.conf.id, p, null); return x; }, async (e: Error) => {
+      await hub.note(c.all, c.conf.id, p, e.message);
       return bad("The payment page could not open. Try again or choose another way to pay.", 502);
     });
-    await deps.store.tx((s) => s.put("payments", { id: made.id, createdAt: stamp(), provider: p.id, conference: c.conf.id, registrationId: r.id, minor, currency, url: made.url, paid: false } as Payment));
+    await deps.store.tx((s) => s.put("payments", { id: made.id, createdAt: stamp(), provider: id, level: p.level, conference: c.conf.id, registrationId: r.id, minor, currency, url: made.url, paid: false } as Payment));
     return { url: made.url };
   }, true);
   async function settle(c: Ctx, id: string) {
     const open = await deps.store.get<Payment>("payments", id);
     if (!open || open.paid) return;
-    const st = await (provider(open.provider) as PaymentProvider).status(id);
+    // Whoever created the payment must answer for it, even if it was switched off since.
+    const from = (await hub.find(deps.store, open.conference, open.level ?? "env", open.provider)) as Active<PaymentPlugin> | null;
+    if (!from) return console.error(`Payment ${id} cannot be checked because ${open.provider} was removed`);
+    const st = await hub.connect(from, (p, v, t) => p.connect(v, t).status(id));
     if (!st.paid || st.minor !== open.minor || st.currency !== open.currency) return;
     await deps.store.tx(async (s) => {
       const pay = await s.get<Payment>("payments", id);
@@ -629,7 +662,7 @@ export function createApp(deps: Deps) {
       if (!conf) return console.error(`Payment ${id} is for a deleted conference. Refund it at ${pay.provider}.`);
       const here = new Scope(s, conf.id);
       const r = await here.get<S.Registration>("registrations", pay.registrationId);
-      const inner: Ctx = { ...c, s: here, all: s, conf, base: pathOf(conf), settings: await loadSettings(here) };
+      const inner: Ctx = { ...c, s: here, all: s, conf, base: pathOf(conf), settings: await loadSettings(here), canMail: mailCheck(s, conf.id) };
       if (r?.status === "pending" && toMinor(r.price, r.quote.currency) === pay.minor) {
         await confirm(inner, r, pay.provider);
         await log(inner, "paid online", r.badgeName);
@@ -643,8 +676,10 @@ export function createApp(deps: Deps) {
     return { status: (await activeReg(c.s, c.me.id))?.status ?? null };
   }, true);
   on("POST", "/webhooks/:provider", "public", async (c) => {
-    const id = (provider(c.params[0]!) as PaymentProvider).webhookId(c.body);
-    if (typeof id === "string") await settle(c, id);
+    const p = hub.byId.get(c.params[0]!);
+    if (p?.kind !== "payment" || !p.webhookId) return bad("Not found", 404);
+    const id = p.webhookId(c.body);
+    if (typeof id === "string" && id.length < 300) await settle(c, id);
     return { ok: true };
   }, true);
 
@@ -667,6 +702,7 @@ export function createApp(deps: Deps) {
     if (r.checkedInAt) bad("You have already checked in");
     await c.s.put("registrations", { ...r, status: "cancelled" } as S.Registration);
     await log(c, "cancelled their registration");
+    event(c, "registration.cancelled", `${r.badgeName} cancelled their registration`, "/dashboard/registrations", about({ ...r, status: "cancelled" }));
     return { ok: true };
   });
   on("PATCH", "/registrations/:id", "registrations", async (c) => {
@@ -694,6 +730,7 @@ export function createApp(deps: Deps) {
     await c.s.put("registrations", next);
     await log(c, `marked ${r.badgeName}'s registration as ${status}`);
     const user = await c.s.get<S.User>("users", r.userId);
+    if (status === "cancelled") event(c, "registration.cancelled", `${r.badgeName}'s registration was cancelled`, "/dashboard/registrations", about(next));
     if (user && status === "cancelled") await notify(c, [user], "Your registration was cancelled", "Contact the organizers if this is a mistake.", "/dashboard/ticket");
     return next;
   });
@@ -727,6 +764,7 @@ export function createApp(deps: Deps) {
     };
     await c.s.put("submissions", p);
     await log(c, `submitted paper ${num(p)}`);
+    event(c, "paper.submitted", `New paper ${num(p)}: ${p.title}`, `/dashboard/papers?open=${p.id}`, { id: p.id, number: p.number, title: p.title, topic: p.topic, type: p.type });
     await notify(c, [c.me], "Submission received", `We received ${num(p)}, "${p.title}".`, "/dashboard/submissions");
     return { id: p.id, number: p.number };
   });
@@ -792,6 +830,7 @@ export function createApp(deps: Deps) {
       ...p, status: reopen && !p.reviewerIds.length ? "submitted" : b.decision, decisionNote: reopen ? "" : b.note, decidedAt: reopen ? null : stamp(),
     } as S.Submission);
     await log(c, reopen ? `reopened ${num(p)}` : `${b.decision} ${num(p)}`);
+    if (!reopen) event(c, "paper.decided", `Paper ${num(p)} was ${b.decision}: ${p.title}`, `/dashboard/papers?open=${p.id}`, { id: p.id, number: p.number, title: p.title, decision: b.decision });
     const owner = await c.s.get<S.User>("users", p.ownerId);
     if (owner && !reopen)
       await notify(c, [owner], `Decision on paper ${num(p)}`, `"${p.title}" was ${b.decision}. The reviews are in your dashboard.`, "/dashboard/submissions");
@@ -883,7 +922,7 @@ export function createApp(deps: Deps) {
     await setRole(c.s, u.id, u.role);
     await log(c, `invited ${u.name} as ${ROLE_INFO[u.role].label}`);
     const path = `${c.base}/reset#${await resetToken(c.s, u.id, 24 * 7)}`;
-    if (emailEnabled) c.mail.push({ to: u.email, subject: `Your ${c.settings.name} account`, text: `Hello ${u.name},\n\n${c.me.name} invited you to ${c.settings.name} as ${ROLE_INFO[u.role].label}. Choose a password within 7 days:\n${deps.origin}${path}` });
+    if (await c.canMail()) post(c, { to: u.email, replyTo: c.settings.contactEmail, subject: `Your ${c.settings.name} account`, text: `Hello ${u.name},\n\n${c.me.name} invited you to ${c.settings.name} as ${ROLE_INFO[u.role].label}. Choose a password within 7 days:\n${deps.origin}${path}` });
     return { path };
   });
   /** Accounts are shared, so an administrator may only touch people of this conference. */
@@ -965,6 +1004,65 @@ export function createApp(deps: Deps) {
     await log(c, "imported content");
     return { ok: true };
   });
+
+  /* ---------- integrations ---------- */
+
+  const levels = z.enum(["conference", "server"]);
+  function plugin(c: Ctx, level: "conference" | "server") {
+    const p = hub.byId.get(c.params[0]!);
+    if (!p) return bad("Integration not found", 404);
+    if (level === "server" && !c.me.admin) bad("Only a site administrator can change this for every conference", 403);
+    return p;
+  }
+  on("GET", "/integrations", "admin", async (c): Promise<Integrations> => ({ plugins: hub.info, list: await hub.list(c.all, c.conf.id, Boolean(c.me.admin)), canSave: hub.canSave, origin: deps.origin ?? "" }));
+  on("PUT", "/integrations/:id", "admin", async (c) => {
+    const b = parse(z.object({ level: levels, on: z.boolean(), values: z.record(z.string(), z.unknown()) }), c.body);
+    const p = plugin(c, b.level) as Plugin;
+    if (hub.siteOnly(p) && !c.me.admin) bad("Only a site administrator can set this up, because it contacts an address of your choice", 403);
+    if (!hub.canSave) bad("Add SECRET_KEY to the server's settings first. It protects the keys you enter here.");
+    try {
+      await hub.save(c.all, c.conf.id, p.id, b.level, b.on, b.values);
+    } catch (e) {
+      if (e instanceof FieldError) throw new HttpError(422, e.message, { [e.key]: e.message });
+      throw e;
+    }
+    await log(c, `${b.on ? "set up" : "switched off"} ${p.name}`);
+    return { ok: true };
+  });
+  on("POST", "/integrations/:id/first", "admin", async (c) => {
+    const { level } = parse(z.object({ level: levels }), c.body);
+    await hub.first(c.all, c.conf.id, (plugin(c, level) as Plugin).id, level);
+    return { ok: true };
+  });
+  on("DELETE", "/integrations/:id/:level", "admin", async (c) => {
+    const level = parse(levels, c.params[1]);
+    const p = plugin(c, level) as Plugin;
+    const recent = new Date(now().getTime() - 864e5).toISOString();
+    if (p.kind === "payment" && (await c.all.find<Payment>("payments", "provider", p.id)).some((x) => !x.paid && x.level === level && x.createdAt > recent && (level === "server" || x.conference === c.conf.id)))
+      bad("Someone opened this payment page in the last 24 hours and may still pay. Switch it off now and remove it tomorrow.");
+    await hub.remove(c.all, c.conf.id, p.id, level);
+    await log(c, `removed ${p.name}`);
+    return { ok: true };
+  });
+  /** Tries the saved settings with a real request. */
+  on("POST", "/integrations/:id/test", "admin", async (c) => {
+    const { level } = parse(z.object({ level: levels }), c.body);
+    const p = plugin(c, level) as Plugin;
+    if (deps.mode === "demo") bad("The demo does not contact other services");
+    await limit(`test:${c.me.id}`, 20, 15);
+    const a = await hub.find(c.all, c.conf.id, level, p.id);
+    if (!a) return bad("Save the settings first", 404);
+    const letter: Email = { to: c.me.email, subject: `Test email from ${c.settings.name}`, text: `This email was sent through ${p.name}. Your setup works.`, replyTo: c.settings.contactEmail };
+    const problem = await (p.kind === "email" ? hub.mail(a as Active<EmailPlugin>, [letter]).then((f) => f[0]?.error ?? null) : hub.connect(a, async (x, v, t): Promise<string | null> => {
+      if (x.kind === "payment") await x.connect(v, t).check();
+      if (x.kind === "alert") await x.connect(v, t).send({ event: "test", text: "This is a test from Plenary. Your setup works.", conference: c.settings.name, link: `${deps.origin ?? ""}${c.base}/dashboard`, at: stamp(), data: {} });
+      if (x.kind === "captcha" && (await x.connect(v, t).verify("test")).badKeys) return "The secret key is not correct";
+      return null;
+    })).catch((e: Error) => e.message);
+    await hub.note(c.all, c.conf.id, a, problem);
+    if (problem) bad(problem, 502);
+    return { message: { email: `Test email sent to ${c.me.email}`, payment: "The keys work", alert: "Test message sent", captcha: "The secret key works. Try the contact form to check the site key.", analytics: "" }[p.kind] };
+  }, true);
 
   /* ---------- the server and its conferences ---------- */
 
@@ -1064,6 +1162,32 @@ export function createApp(deps: Deps) {
 
   /* ---------- dispatch ---------- */
 
+  const confAt = async (all: Store, slug?: string) => (slug && slug !== MAIN.slug ? (await all.find<S.ConferenceRecord>("conferences", "slug", slug))[0] : MAIN);
+  /** Asks the spam protection service, if there is one, whether a person filled in the form. */
+  async function human(slug: string | undefined, body: unknown) {
+    const conf = await confAt(deps.store, slug);
+    const [a] = conf ? await hub.active(deps.store, conf.id, "captcha") : [];
+    if (!a) return;
+    const token = (body as { captcha?: unknown } | null)?.captcha;
+    if (typeof token !== "string" || !token || token.length > 5000) return bad("Complete the spam check first", 422);
+    const r = await hub.connect(a, (p, v, t) => p.connect(v, t).verify(token)).catch(async (e: Error) => {
+      await hub.note(deps.store, conf!.id, a, e.message);
+      return bad("The spam check is not working right now. Try again in a moment.", 503);
+    });
+    if (r.badKeys) await hub.note(deps.store, conf!.id, a, "The secret key is not correct");
+    if (!r.ok) bad("The spam check did not pass. Try again.", 422);
+  }
+  async function deliver(o: Outbox) {
+    const all = deps.store;
+    for (const conf of new Set([...o.mail, ...o.alerts].map((x) => x.conf))) {
+      for (const account of [true, false]) {
+        const emails = o.mail.filter((m) => m.conf === conf && m.account === account).map((m) => ({ ...m.email, subject: m.email.subject.replace(/[\r\n]+/g, " ") }));
+        if (emails.length) await hub.sendMail(all, conf, emails, account);
+      }
+      const alerts = o.alerts.filter((x) => x.conf === conf).map((x) => x.alert);
+      if (alerts.length) await hub.alert(all, conf, alerts);
+    }
+  }
   async function handle(req: Request): Promise<Response> {
     try {
       // /e/slug/… is the same API for another conference on this server.
@@ -1086,11 +1210,13 @@ export function createApp(deps: Deps) {
       else if (path === "/quote") await limit(`quote:${ip}`, 60, 15);
       else if (path === "/contact") await limit(`contact:${ip}`, 8, 60);
 
-      const mail: Email[] = [];
+      // Checked before the write lock, because it waits for another service.
+      if (req.method === "POST" && ["/auth/signup", "/auth/forgot", "/contact"].includes(path)) await human(slug, req.body);
+      const outbox: Outbox = { mail: [], alerts: [] };
       // Login only adds a session, and hashing is slow, so it does not hold the write lock.
       const unlocked = req.method === "GET" || hit.r.slow || (path === "/auth/login" && deps.mode === "live");
       const run = async (all: Store): Promise<Response> => {
-        const conf = slug && slug !== MAIN.slug ? (await all.find<S.ConferenceRecord>("conferences", "slug", slug))[0] : MAIN;
+        const conf = await confAt(all, slug);
         if (!conf) throw new HttpError(404, "There is no conference at this address");
         const s = new Scope(all, conf.id);
         const tokenId = req.token ? await sha256(req.token) : null;
@@ -1101,16 +1227,14 @@ export function createApp(deps: Deps) {
         if (access === "site" ? !user!.admin : access !== "public" && access !== "user" && !can(user!.role, access)) throw new HttpError(403, "Your role does not allow this");
         // Acting in a conference makes someone part of it.
         if (user && !unlocked && !/^\/(auth|me|site|notifications)\b/.test(path) && !(await s.get("members", user.id))) await setRole(s, user.id, "member");
-        const c: Ctx = { s, all, conf, base: pathOf(conf), body: req.body, params: hit.params, user, me: user!, settings: await loadSettings(s), tokenId, mail };
+        const c: Ctx = { s, all, conf, base: pathOf(conf), body: req.body, params: hit.params, user, me: user!, settings: await loadSettings(s), tokenId, outbox, canMail: mailCheck(all, conf.id) };
         const body = await hit.r.run(c);
         return { status: 200, body, setToken: c.setToken };
       };
       const res = await (unlocked ? run(deps.store) : deps.store.tx(run));
       // The change is already saved, so a mail outage must not report it as failed.
-      if (mail.length && deps.sendEmails) {
-        const sending = deps.sendEmails(mail).catch((e) => console.error("Email failed:", e));
-        if (!deps.background) await sending;
-      }
+      const sending = deliver(outbox).catch((e) => console.error("Sending failed:", e));
+      if (!deps.background) await sending;
       return res;
     } catch (e) {
       if (e instanceof HttpError) return { status: e.status, body: { error: e.message, fields: e.fields } };
