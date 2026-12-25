@@ -1,48 +1,80 @@
-import { Toaster } from "@/components/ui/toaster";
-import { Toaster as Sonner } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import { HelmetProvider } from 'react-helmet-async';
-import Index from "./pages/Index";
-import KeyNoteSpeakers from "./pages/KeyNoteSpeakers";
-import Committee from "./pages/Committee";
-import CFP from "./pages/CFP";
-import Registration from "./pages/Registration";
-import Submission from "./pages/Submission";
-import Program from "./pages/Program";
-import Venue from "./pages/Venue";
-import Contact from "./pages/Contact";
-import About from "./pages/About";
-import Award from "./pages/Awards";
+import { root } from "@/lib/root";
+import { lazy, Suspense, useEffect } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Button } from "./components/ui";
+import { SiteLayout } from "./components/SiteLayout";
+import { ApiError, useBootQuery } from "./lib/api";
+import * as Auth from "./pages/site/Auth";
+import { Directory } from "./pages/site/Directory";
+import { conference } from "./lib/base";
+import { Home } from "./pages/site/Home";
+import * as Site from "./pages/site/Pages";
+import { Register } from "./pages/site/Register";
+import { Schedule } from "./pages/site/Schedule";
 
+const Dashboard = lazy(() => import("./pages/dash/Dashboard"));
+const moved = { "/commitee": "/committee", "/cfp": "/call-for-papers", "/registration": "/register", "/program": "/schedule", "/submission": "/call-for-papers", "/awards": "/about" };
 
-const queryClient = new QueryClient();
+export const Spinner = () => <div className="grid min-h-[60vh] place-items-center" role="status"><span className="h-10 w-10 animate-spin rounded-full border-4 border-line border-t-a2" /><span className="sr-only">Loading</span></div>;
 
-const App = () => (
-  <HelmetProvider>
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <Toaster />
-        <Sonner />
-        <BrowserRouter>
-          <Routes>
-            <Route path="/" element={<Index />} />
-            <Route path="/commitee" element={<Committee />} />
-            <Route path="/speakers" element={<KeyNoteSpeakers />} />
-            <Route path="/cfp" element={<CFP />} />
-            <Route path="/registration" element={<Registration />} />
-            <Route path="/venue" element={<Venue />} />
-            <Route path="/contact" element={<Contact />} />
-            <Route path="/program" element={<Program />} />
-            <Route path="/submission" element={<Submission />} />
-            <Route path="/about" element={<About />} />
-            <Route path="/awards" element={<Award />} />
-          </Routes>
-        </BrowserRouter>
-      </TooltipProvider>
-    </QueryClientProvider>
-  </HelmetProvider>
-);
+function ScrollToTop() {
+  const { pathname, hash } = useLocation();
+  useEffect(() => {
+    if (hash && !pathname.startsWith("/reset")) document.getElementById(hash.slice(1))?.scrollIntoView();
+    else scrollTo({ top: 0, behavior: "instant" });
+  }, [pathname, hash]);
+  return null;
+}
 
-export default App;
+export function App() {
+  const { data, error, refetch, isFetching } = useBootQuery();
+  const theme = data?.settings.theme;
+  useEffect(() => { if (theme) document.documentElement.dataset.theme = theme; }, [theme]);
+  if (!data) {
+    if (!error) return <Spinner />;
+    if (error instanceof ApiError && error.status === 404) return <main className="grid min-h-screen place-items-center p-6 text-center"><div><h1 className="text-3xl font-bold">Conference not found</h1><p className="mb-6 mt-2 text-muted">{error.message}. The link may be old.</p><a className="font-bold underline underline-offset-4" href={`${root}/conferences`}>See all conferences</a></div></main>;
+    return (
+      <main className="grid min-h-screen place-items-center p-6 text-center">
+        <div><h1 className="text-3xl font-bold">The site could not load</h1><p className="mb-6 mt-2 text-muted">{error.message}</p><Button busy={isFetching} onClick={() => refetch()}>Try again</Button></div>
+      </main>
+    );
+  }
+  if (data.needsSetup) return <Auth.Setup />;
+  return (
+    <>
+      <ScrollToTop />
+      <Suspense fallback={<Spinner />}>
+        <Routes>
+          <Route path="/dashboard/*" element={data.me ? <Dashboard /> : <SignInFirst />} />
+          <Route path="/conferences" element={<Directory />} />
+          {data.site.home === "directory" && !conference && <Route path="/" element={<Directory />} />}
+          <Route element={<SiteLayout />}>
+            <Route index element={<Home />} />
+            <Route path="about" element={<Site.About />} />
+            <Route path="speakers" element={<Site.Speakers />} />
+            <Route path="schedule" element={<Schedule />} />
+            <Route path="call-for-papers" element={<Site.CallForPapers />} />
+            <Route path="register" element={<Register />} />
+            <Route path="committee" element={<Site.Committee />} />
+            <Route path="venue" element={<Site.Venue />} />
+            <Route path="news" element={<Site.News />} />
+            <Route path="papers" element={<Site.Papers />} />
+            <Route path="p/:slug" element={<Site.CustomPage />} />
+            <Route path="contact" element={<Site.Contact />} />
+            <Route path="verify/:code?" element={<Site.Verify />} />
+            <Route path="login" element={<Auth.Login />} />
+            <Route path="signup" element={<Auth.Signup />} />
+            <Route path="forgot" element={<Auth.Forgot />} />
+            <Route path="reset" element={<Auth.Reset />} />
+            {Object.entries(moved).map(([from, to]) => <Route key={from} path={from} element={<Navigate to={to} replace />} />)}
+            <Route path="*" element={<Site.NotFound />} />
+          </Route>
+        </Routes>
+      </Suspense>
+    </>
+  );
+}
+function SignInFirst() {
+  const { pathname } = useLocation();
+  return <Navigate to={`/login?next=${encodeURIComponent(pathname)}`} replace />;
+}

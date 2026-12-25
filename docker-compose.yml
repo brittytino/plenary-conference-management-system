@@ -1,0 +1,65 @@
+# Run ./docker/setup.sh first. It writes .env with your domain and random secrets.
+# Settings and other ways to run it: docs/self-hosting.md
+name: ${COMPOSE_PROJECT_NAME:-plenary}
+services:
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Run ./docker/setup.sh first}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on:
+      app: { condition: service_healthy }
+
+  app:
+    build: .
+    image: ${PLENARY_IMAGE:-plenary}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DATABASE_URL: postgres://plenary:${POSTGRES_PASSWORD:?Run ./docker/setup.sh first}@db:5432/plenary
+      TRUST_PROXY: "1" # only the web service can reach this container
+      SETUP_TOKEN: ${SETUP_TOKEN:?Run ./docker/setup.sh first}
+      SITE_URL: ${SITE_URL:?Run ./docker/setup.sh first}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      SMTP_URL: ${SMTP_URL:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: &pg
+      POSTGRES_USER: plenary
+      POSTGRES_DB: plenary
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run ./docker/setup.sh first}
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "plenary", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Saves the database every day in ./backups and keeps two weeks.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: *pg
+    volumes: ["./backups:/backups", "./docker/backup.sh:/backup.sh:ro"]
+    entrypoint: ["/bin/sh", "-c", "trap 'exit 0' TERM; while true; do sh /backup.sh; sleep 86400 & wait $$!; done"]
+    depends_on:
+      db: { condition: service_healthy }
+
+volumes:
+  db:
+  caddy:

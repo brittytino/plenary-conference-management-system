@@ -1,0 +1,7 @@
+# For a server that already has nginx, Traefik, Caddy or another web server.
+# In .env: COMPOSE_FILE=docker-compose.yml:docker/behind-proxy.yml
+services:
+  web:
+    profiles: [bundled-web-server] # not started
+  app:
+    ports: ["127.0.0.1:${APP_PORT:-3000}:3000"]
