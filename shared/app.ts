@@ -4,7 +4,9 @@ import { hashPassword, newId, randomToken, safeEqual, sha256, ticketCode, verify
 import { quote, saleState, toMinor } from "./pricing.js";
 import { can, isStaff, ROLE_INFO, type Cap } from "./roles.js";
 import * as S from "./schema.js";
+import { MAIN, prefixOf, Scope } from "./scope.js";
 import { sampleContent } from "./seed.js";
+import { carryOver, starterSettings } from "./starter.js";
 import type { Store } from "./store.js";
 
 export class HttpError extends Error {
@@ -65,6 +67,7 @@ interface Doc<T> extends S.Rec {
   value: T;
 }
 interface Payment extends S.Rec {
+  conference: string;
   provider: string;
   registrationId: string;
   minor: number;
@@ -77,17 +80,23 @@ interface StoredFile extends S.Rec {
   data: string;
 }
 interface Ctx {
+  /** This conference. */
   s: Store;
+  /** The whole server. */
+  all: Store;
   body: unknown;
   params: string[];
   user: S.User | null;
   me: S.User;
   settings: S.Settings;
+  conf: S.ConferenceRecord;
+  /** Address of this conference: "" or "/e/slug". */
+  base: string;
   tokenId: string | null;
   mail: Email[];
   setToken?: string | null;
 }
-type Access = "public" | "user" | Cap;
+type Access = "public" | "user" | "site" | Cap;
 interface Route {
   method: string;
   re: RegExp;
@@ -124,10 +133,27 @@ export function createApp(deps: Deps) {
     return (await s.get<T>(collection, id)) ?? bad(`${what} not found`, 404);
   }
   const strip = ({ passwordHash: _hash, ...u }: S.User): S.PublicUser => u;
-  const loadSettings = async (s: Store): Promise<S.Settings> => ({
-    ...conferenceConfig,
-    ...(await s.get<Doc<Partial<S.Settings>>>("settings", "main"))?.value,
-  });
+  const loadSettings = async (s: Store): Promise<S.Settings> => {
+    const saved = (await s.get<Doc<Partial<S.Settings>>>("settings", "main"))?.value;
+    return saved ? { ...starterSettings(), ...saved } : conferenceConfig; // older saves can lack newer settings
+  };
+  const pathOf = (x: S.ConferenceRecord) => (x.id === MAIN.id ? "" : `/e/${x.slug}`);
+  const conferences = async (all: Store) => {
+    const list = await all.list<S.ConferenceRecord>("conferences");
+    return list.some((x) => x.id === MAIN.id) ? list : [MAIN, ...list];
+  };
+  const loadSite = async (all: Store): Promise<S.Site> => (await all.get<Doc<S.Site>>("site", "main"))?.value ?? { name: "Conferences", home: "conference" };
+  async function summary(all: Store, x: S.ConferenceRecord, site: S.Site): Promise<S.ConferenceSummary> {
+    const { name, edition, startDate, endDate, city, country, theme } = await loadSettings(new Scope(all, x.id));
+    // With the list on the home page, the first conference moves to /e/main.
+    return { id: x.id, path: pathOf(x) || (site.home === "directory" ? "/e/main" : "/"), name, edition, startDate, endDate, city, country, theme };
+  }
+  /** Conferences this person has joined, except `but`. */
+  async function joined(all: Store, userId: string, but = "") {
+    const list = (await conferences(all)).filter((x) => x.id !== but);
+    const has = await Promise.all(list.map((x) => new Scope(all, x.id).get("members", userId)));
+    return list.filter((_, i) => has[i]);
+  }
   const log = (c: Ctx, text: string, actor = c.user?.name ?? "Visitor") =>
     c.s.put("activity", { id: newId(), createdAt: stamp(), actor, text } as S.Activity);
 
@@ -141,7 +167,7 @@ export function createApp(deps: Deps) {
         c.mail.push({
           to: u.email,
           subject: `${title} · ${c.settings.name}`,
-          text: `Hello ${u.name},\n\n${body}\n\n${deps.origin}${link}\n\n${c.settings.name}`,
+          text: `Hello ${u.name},\n\n${body}\n\n${deps.origin}${c.base}${link}\n\n${c.settings.name}`,
         });
   }
 
@@ -207,7 +233,7 @@ export function createApp(deps: Deps) {
   /* ---------- site ---------- */
 
   on("GET", "/bootstrap", "public", async (c): Promise<S.Bootstrap> => {
-    const [content, installed] = await Promise.all([loadContent(c.s), c.s.get("settings", "installed")]);
+    const [content, installed, site, list] = await Promise.all([loadContent(c.s), c.all.get("site", "installed"), loadSite(c.all), conferences(c.all)]);
     const scheduleHidden = !c.settings.schedulePublished && !can(c.user?.role, "content");
     if (scheduleHidden) content.sessions = [];
     const papers = c.settings.papersPublished
@@ -217,7 +243,7 @@ export function createApp(deps: Deps) {
         }))
       : [];
     return {
-      settings: c.settings, content, papers, me: c.user && strip(c.user), needsSetup: !installed, emailEnabled, scheduleHidden,
+      settings: c.settings, content, papers, me: c.user && strip(c.user), needsSetup: !installed, emailEnabled, scheduleHidden, site: { ...site, listed: list.filter((x) => x.listed).length },
       payments: deps.origin ? (deps.payments ?? []).map(({ id, label }) => ({ id, label })) : [],
     };
   });
@@ -226,10 +252,12 @@ export function createApp(deps: Deps) {
     const b = parse(S.setupSchema, c.body);
     if (!deps.setupToken) bad("Set the SETUP_TOKEN environment variable, then redeploy", 403);
     if (!safeEqual(await sha256(b.token), await sha256(deps.setupToken!))) bad("That setup token is not correct", 403);
-    if (await c.s.get("settings", "installed")) bad("This site is already set up");
-    const user = await createUser(c, b, "organizer");
-    await c.s.put("settings", { id: "installed", createdAt: stamp(), value: true } as Doc<boolean>);
-    await c.s.put("settings", { id: "main", createdAt: stamp(), value: conferenceConfig } as Doc<S.Settings>);
+    if (await c.all.get("site", "installed")) bad("This site is already set up");
+    const user = await createUser(c, b, "organizer", true);
+    await c.all.put("site", { id: "installed", createdAt: stamp(), value: true } as Doc<boolean>);
+    await c.all.put("conferences", { ...MAIN, createdAt: stamp() } as S.ConferenceRecord);
+    const own = { ...(b.conference && { name: b.conference }), timezone: b.timezone, currency: b.currency };
+    await c.s.put("settings", { id: "main", createdAt: stamp(), value: b.sample ? { ...conferenceConfig, ...(b.conference && { name: b.conference }) } : starterSettings({ ...own, contactEmail: b.email }, now()) } as Doc<S.Settings>);
     if (b.sample) for (const [n, rows] of Object.entries(sampleContent())) await c.s.putMany(n, rows);
     await startSession(c, user.id);
     return { ok: true };
@@ -252,7 +280,8 @@ export function createApp(deps: Deps) {
 
   /* ---------- accounts ---------- */
 
-  async function createUser(c: Ctx, b: z.infer<typeof S.signupSchema>, role: S.Role) {
+  const setRole = (s: Store, id: string, role: S.Role) => s.put("members", { id, createdAt: stamp(), role } as S.Membership);
+  async function createUser(c: Ctx, b: z.infer<typeof S.signupSchema>, role: S.Role, admin = false) {
     if ((await c.s.find("users", "email", b.email)).length) bad("An account with this email already exists. Sign in instead.");
     const user: S.User = {
       id: newId(),
@@ -264,13 +293,15 @@ export function createApp(deps: Deps) {
       bio: "",
       expertise: [],
       role,
+      admin,
       passwordHash: await hashPassword(b.password),
     };
     await c.s.put("users", user);
+    await setRole(c.s, user.id, role);
     return user;
   }
   on("POST", "/auth/signup", "public", async (c) => {
-    if (!(await c.s.get("settings", "installed"))) bad("This site is not set up yet", 403);
+    if (!(await c.all.get("site", "installed"))) bad("This site is not set up yet", 403);
     const user = await createUser(c, parse(S.signupSchema, c.body), "member");
     await log(c, "created an account", user.name);
     await startSession(c, user.id);
@@ -315,7 +346,7 @@ export function createApp(deps: Deps) {
       c.mail.push({
         to: user.email,
         subject: `Reset your ${c.settings.name} password`,
-        text: `Hello ${user.name},\n\nUse this link within 2 hours to choose a new password:\n${deps.origin}/reset#${await resetToken(c.s, user.id, 2)}\n\nIf you did not ask for this, ignore this email.`,
+        text: `Hello ${user.name},\n\nUse this link within 2 hours to choose a new password:\n${deps.origin}${c.base}/reset#${await resetToken(c.s, user.id, 2)}\n\nIf you did not ask for this, ignore this email.`,
       });
     return { ok: true };
   });
@@ -345,29 +376,43 @@ export function createApp(deps: Deps) {
 
   /** Everything we hold about the person asking. */
   on("GET", "/me/export", "user", async (c) => {
-    const of = <T extends S.Rec>(n: string) => c.s.find<T>(n, "userId", c.me.id);
-    const [registrations, notifications, feedback, questions, submissions, bookmarks] = await Promise.all([
-      of("registrations"), of("notifications"), of("feedback"), of("questions"), c.s.find<S.Submission>("submissions", "ownerId", c.me.id), c.s.get("bookmarks", c.me.id),
-    ]);
-    return { account: strip(c.me), registrations, submissions: submissions.map(({ reviewerIds: _r, ...p }) => p), feedback, questions, notifications, bookmarks };
+    const { role: _role, ...account } = strip(c.me);
+    const parts = await Promise.all((await conferences(c.all)).map(async (x) => {
+      const s = new Scope(c.all, x.id);
+      const of = <T extends S.Rec>(n: string) => s.find<T>(n, "userId", c.me.id);
+      const [settings, member, registrations, notifications, feedback, questions, submissions, bookmarks] = await Promise.all([
+        loadSettings(s), s.get<S.Membership>("members", c.me.id), of("registrations"), of("notifications"), of("feedback"), of("questions"), s.find<S.Submission>("submissions", "ownerId", c.me.id), s.get("bookmarks", c.me.id),
+      ]);
+      return member || registrations.length ? [{ conference: settings.name, role: member?.role, registrations, submissions: submissions.map(({ reviewerIds: _r, ...p }) => p), feedback, questions, notifications, bookmarks }] : [];
+    }));
+    return { account, conferences: parts.flat() };
   });
   on("POST", "/me/delete", "user", async (c) => {
     const { password } = parse(z.object({ password: z.string().max(200).default("") }), c.body);
     if (c.me.passwordHash && !(await verifyPassword(password, c.me.passwordHash))) bad("The password is not correct", 403);
-    if (c.me.role === "organizer") bad("Ask another administrator to change your role first");
-    if (await activeReg(c.s, c.me.id)) bad("Cancel your registration first");
-    await removeUser(c.s, c.me);
+    if (c.me.admin) bad("Ask another site administrator to remove your access first");
+    for (const x of await conferences(c.all)) await leave(new Scope(c.all, x.id), c.me.id);
+    await deleteAccount(c.all, c.me.id);
     c.setToken = null;
     return { ok: true };
   });
   /** Invoices are accounting records, so cancelled paid registrations stay. */
-  async function removeUser(s: Store, u: S.User) {
+  async function leave(s: Store, id: string) {
+    const u = await s.get<S.User>("users", id);
+    if (!u) return;
+    const { name } = await loadSettings(s);
+    if (u.role === "organizer") bad(`Another administrator of ${name} must change this role first`);
+    if (await activeReg(s, u.id)) bad(`Cancel the registration for ${name} first`);
     const subs = await s.list<S.Submission>("submissions");
     if (subs.some((p) => p.ownerId === u.id || p.reviewerIds.includes(u.id))) bad("Accounts with papers or review assignments cannot be deleted");
     for (const r of await s.find<S.Registration>("registrations", "userId", u.id)) if (!r.invoice) await s.delete("registrations", r.id);
-    for (const n of ["sessions_auth", "resets", "notifications", "feedback", "questions"]) await s.deleteWhere(n, "userId", u.id);
+    for (const n of ["notifications", "feedback", "questions"]) await s.deleteWhere(n, "userId", u.id);
     await s.delete("bookmarks", u.id);
-    await s.delete("users", u.id);
+    await s.delete("members", u.id);
+  }
+  async function deleteAccount(all: Store, id: string) {
+    for (const n of ["sessions_auth", "resets"]) await all.deleteWhere(n, "userId", id);
+    await all.delete("users", id);
   }
 
   /* ---------- workspace ---------- */
@@ -414,7 +459,10 @@ export function createApp(deps: Deps) {
         feedback: may("content") ? newest(feedback) : none,
       };
     }
+    const site = await loadSite(c.all);
+    const mineToo = me.admin ? await conferences(c.all) : await joined(c.all, me.id);
     return {
+      conferences: (await Promise.all(mineToo.map((x) => summary(c.all, x, site)))).map(({ name, path }) => ({ name, path })),
       registration: newest(regs).find((r) => r.status !== "cancelled") ?? null,
       submissions: submissions
         .filter((p) => p.ownerId === me.id)
@@ -560,11 +608,11 @@ export function createApp(deps: Deps) {
     const currency = r.quote.currency, minor = toMinor(r.price, currency);
     const old = (await c.s.find<Payment>("payments", "registrationId", r.id)).find((x) => x.provider === p.id && x.minor === minor && !x.paid && now().getTime() - Date.parse(x.createdAt) < 20 * 60_000);
     if (old) return { url: old.url };
-    const made = await p.create({ amount: r.price, currency, description: `${c.settings.name}: ${r.ticketName}`, reference: newId(), name: r.badgeName, email: r.email, returnUrl: `${deps.origin}/dashboard/ticket?paid=1` }).catch((e) => {
+    const made = await p.create({ amount: r.price, currency, description: `${c.settings.name}: ${r.ticketName}`, reference: newId(), name: r.badgeName, email: r.email, returnUrl: `${deps.origin}${c.base}/dashboard/ticket?paid=1` }).catch((e) => {
       console.error("Payment:", e);
       return bad("The payment page could not open. Try again or choose another way to pay.", 502);
     });
-    await deps.store.tx((s) => s.put("payments", { id: made.id, createdAt: stamp(), provider: p.id, registrationId: r.id, minor, currency, url: made.url, paid: false } as Payment));
+    await deps.store.tx((s) => s.put("payments", { id: made.id, createdAt: stamp(), provider: p.id, conference: c.conf.id, registrationId: r.id, minor, currency, url: made.url, paid: false } as Payment));
     return { url: made.url };
   }, true);
   async function settle(c: Ctx, id: string) {
@@ -574,10 +622,14 @@ export function createApp(deps: Deps) {
     if (!st.paid || st.minor !== open.minor || st.currency !== open.currency) return;
     await deps.store.tx(async (s) => {
       const pay = await s.get<Payment>("payments", id);
-      const r = pay && (await s.get<S.Registration>("registrations", pay.registrationId));
       if (!pay || pay.paid) return;
       await s.put("payments", { ...pay, paid: true } as Payment);
-      const inner: Ctx = { ...c, s };
+      // A webhook does not say which conference it is for, so the payment does.
+      const conf = (await conferences(s)).find((x) => x.id === pay.conference);
+      if (!conf) return console.error(`Payment ${id} is for a deleted conference. Refund it at ${pay.provider}.`);
+      const here = new Scope(s, conf.id);
+      const r = await here.get<S.Registration>("registrations", pay.registrationId);
+      const inner: Ctx = { ...c, s: here, all: s, conf, base: pathOf(conf), settings: await loadSettings(here) };
       if (r?.status === "pending" && toMinor(r.price, r.quote.currency) === pay.minor) {
         await confirm(inner, r, pay.provider);
         await log(inner, "paid online", r.badgeName);
@@ -588,7 +640,7 @@ export function createApp(deps: Deps) {
   on("POST", "/payments", "user", async (c) => {
     const r = await activeReg(c.s, c.me.id);
     if (r) for (const p of await c.s.find<Payment>("payments", "registrationId", r.id)) await settle(c, p.id).catch((e) => console.error("Payment:", e));
-    return { status: (await activeReg(deps.store, c.me.id))?.status ?? null };
+    return { status: (await activeReg(c.s, c.me.id))?.status ?? null };
   }, true);
   on("POST", "/webhooks/:provider", "public", async (c) => {
     const id = (provider(c.params[0]!) as PaymentProvider).webhookId(c.body);
@@ -818,34 +870,52 @@ export function createApp(deps: Deps) {
   /** Creates an account without a password and returns a link to choose one. */
   on("POST", "/users", "admin", async (c) => {
     const b = parse(S.inviteSchema, c.body);
-    if ((await c.s.find("users", "email", b.email)).length) bad("An account with this email already exists. Change its role instead.");
+    const [known] = await c.s.find<S.User>("users", "email", b.email);
+    if (known) {
+      if (known.admin || (await c.s.get("members", known.id))) bad("This person is already on the list. Change their role instead.");
+      await setRole(c.s, known.id, b.role);
+      await notify(c, [known], `You joined ${c.settings.name}`, `${c.me.name} added you as ${ROLE_INFO[b.role].label}. Sign in with your existing account.`, "/dashboard");
+      await log(c, `added ${known.name} as ${ROLE_INFO[b.role].label}`);
+      return { path: null };
+    }
     const u: S.User = { ...b, id: newId(), createdAt: stamp(), country: "", bio: "", expertise: [], passwordHash: "invited" };
     await c.s.put("users", u);
+    await setRole(c.s, u.id, u.role);
     await log(c, `invited ${u.name} as ${ROLE_INFO[u.role].label}`);
-    const path = `/reset#${await resetToken(c.s, u.id, 24 * 7)}`;
+    const path = `${c.base}/reset#${await resetToken(c.s, u.id, 24 * 7)}`;
     if (emailEnabled) c.mail.push({ to: u.email, subject: `Your ${c.settings.name} account`, text: `Hello ${u.name},\n\n${c.me.name} invited you to ${c.settings.name} as ${ROLE_INFO[u.role].label}. Choose a password within 7 days:\n${deps.origin}${path}` });
     return { path };
   });
+  /** Accounts are shared, so an administrator may only touch people of this conference. */
+  const member = (c: Ctx, id: string) => need(c.s, "members", id, "User");
   on("PATCH", "/users/:id", "admin", async (c) => {
     const { role } = parse(z.object({ role: z.enum(S.ROLES) }), c.body);
     const u = await need<S.User>(c.s, "users", c.params[0]!, "User");
     if (u.id === c.me.id) bad("You cannot change your own role");
-    await c.s.put("users", { ...u, role } as S.User);
+    await member(c, u.id);
+    if (u.admin) bad("Site administrators have every role. Change this under Conferences.");
+    await setRole(c.s, u.id, role);
     await log(c, `changed the role of ${u.name} to ${ROLE_INFO[role].label}`);
     return { ok: true };
   });
   on("DELETE", "/users/:id", "admin", async (c) => {
     const u = await need<S.User>(c.s, "users", c.params[0]!, "User");
-    if (u.id === c.me.id) bad("You cannot delete your own account");
-    if (await activeReg(c.s, u.id)) bad("Cancel this person's registration first");
-    await removeUser(c.s, u);
-    await log(c, `deleted ${u.name}'s account`);
+    if (u.id === c.me.id) bad("You cannot remove yourself");
+    if (u.admin) bad("Site administrators cannot be removed here");
+    await member(c, u.id);
+    await setRole(c.s, u.id, "member"); // an administrator may remove another one
+    await leave(c.s, u.id);
+    if (!(await joined(c.all, u.id)).length) await deleteAccount(c.all, u.id);
+    await log(c, `removed ${u.name}`);
     return { ok: true };
   });
   on("POST", "/users/:id/reset-link", "admin", async (c) => {
     const u = await need<S.User>(c.s, "users", c.params[0]!, "User");
+    await member(c, u.id);
+    // The link gives access to the whole account, so one conference may not open another.
+    if (!c.me.admin && (u.admin || (await joined(c.all, u.id, c.conf.id)).length)) bad("This person also uses other conferences here. Ask a site administrator for the link.", 403);
     await log(c, `created a password reset link for ${u.name}`);
-    return { path: `/reset#${await resetToken(c.s, u.id, 24)}` };
+    return { path: `${c.base}/reset#${await resetToken(c.s, u.id, 24)}` };
   });
   on("PATCH", "/messages/:id", "messages", async (c) => {
     const { status } = parse(z.object({ status: z.enum(["new", "done"]) }), c.body);
@@ -881,7 +951,7 @@ export function createApp(deps: Deps) {
   on("POST", "/import", "admin", async (c) => {
     const rec = { id: z.string().regex(/^[\w-]{1,60}$/), createdAt: z.iso.datetime() };
     const raw = c.body as { settings?: object } | null;
-    if (raw?.settings) raw.settings = { ...conferenceConfig, ...raw.settings }; // files from older versions lack newer settings
+    if (raw?.settings) raw.settings = { ...starterSettings(), ...raw.settings }; // files from older versions lack newer settings
     const file = parse(z.object({ app: z.literal("plenary"), version: z.literal(1), settings: S.settingsSchema, content: z.record(z.string(), z.array(z.unknown()).max(3000)) }), c.body);
     const registered = await c.s.list<S.Registration>("registrations");
     for (const name of S.CONTENT_NAMES) {
@@ -896,11 +966,109 @@ export function createApp(deps: Deps) {
     return { ok: true };
   });
 
+  /* ---------- the server and its conferences ---------- */
+
+  on("GET", "/conferences", "public", async (c) => {
+    const site = await loadSite(c.all);
+    const list = await Promise.all((await conferences(c.all)).filter((x) => x.listed).map((x) => summary(c.all, x, site)));
+    return { site, conferences: list.sort((a, b) => a.startDate.localeCompare(b.startDate)) };
+  });
+  /** Title and description for link previews. */
+  on("GET", "/meta", "public", async (c) => {
+    const site = await loadSite(c.all);
+    return { site, title: c.settings.name, description: c.settings.description || c.settings.edition };
+  });
+  on("GET", "/site", "site", async (c): Promise<S.SiteAdmin> => {
+    const site = await loadSite(c.all);
+    const [list, users] = await Promise.all([conferences(c.all), c.all.list<S.User>("users")]);
+    return {
+      site,
+      admins: users.filter((u) => u.admin).map(({ id, name, email }) => ({ id, name, email })),
+      conferences: await Promise.all(list.map(async (x) => {
+        const s = new Scope(c.all, x.id);
+        const [sum, people, regs, papers] = await Promise.all([summary(c.all, x, site), s.list("members"), s.list<S.Registration>("registrations"), s.list("submissions")]);
+        return { ...sum, slug: x.slug, listed: x.listed, people: people.length, registrations: regs.filter((r) => r.status !== "cancelled").length, papers: papers.length };
+      })),
+    };
+  });
+  on("PUT", "/site", "site", async (c) => {
+    await c.all.put("site", { id: "main", createdAt: stamp(), value: parse(S.siteSchema, c.body) } as Doc<S.Site>);
+    return { ok: true };
+  });
+  const freeSlug = async (c: Ctx, slug: string, id = "") => {
+    if ((await conferences(c.all)).some((x) => x.slug === slug && x.id !== id)) throw new HttpError(409, "Another conference has this address", { slug: "Another conference has this address" });
+  };
+  on("POST", "/site/conferences", "site", async (c) => {
+    const b = parse(S.newConferenceSchema, c.body);
+    await freeSlug(c, b.slug);
+    const x: S.ConferenceRecord = { id: newId(), createdAt: stamp(), slug: b.slug, listed: b.listed };
+    const s = new Scope(c.all, x.id);
+    let settings = starterSettings({ timezone: c.settings.timezone, currency: c.settings.currency, contactEmail: c.me.email }, now());
+    if (b.copyFrom) {
+      const from = (await conferences(c.all)).find((y) => y.id === b.copyFrom) ?? bad("Conference to copy not found", 404);
+      const old = new Scope(c.all, (from as S.ConferenceRecord).id);
+      const { startDate, endDate, submissionDeadline, submissionsOpen, registrationOpen, schedulePublished, papersPublished } = settings;
+      settings = { ...(await loadSettings(old)), startDate, endDate, submissionDeadline, submissionsOpen, registrationOpen, schedulePublished, papersPublished };
+      for (const [n, rows] of Object.entries(carryOver(await loadContent(old)))) await s.putMany(n, rows);
+    }
+    await c.all.put("conferences", x);
+    await s.put("settings", { id: "main", createdAt: stamp(), value: { ...settings, name: b.name, invoicePrefix: `${b.slug.slice(0, 18).toUpperCase()}-` } } as Doc<S.Settings>);
+    await setRole(s, c.me.id, "organizer");
+    await s.put("activity", { id: newId(), createdAt: stamp(), actor: c.me.name, text: "created this conference" } as S.Activity);
+    return { path: pathOf(x) };
+  });
+  on("PATCH", "/site/conferences/:id", "site", async (c) => {
+    const b = parse(S.editConferenceSchema, c.body);
+    const x = (await conferences(c.all)).find((y) => y.id === c.params[0]);
+    if (!x) return bad("Conference not found", 404);
+    if (b.slug && b.slug !== x.slug) {
+      if (x.id === MAIN.id) bad("The first conference keeps its address");
+      await freeSlug(c, b.slug, x.id);
+    }
+    await c.all.put("conferences", { ...x, slug: b.slug ?? x.slug, listed: b.listed } as S.ConferenceRecord);
+    return { ok: true };
+  });
+  on("POST", "/site/conferences/:id/delete", "site", async (c) => {
+    const x = await need<S.ConferenceRecord>(c.all, "conferences", c.params[0]!, "Conference");
+    if (x.id === MAIN.id) bad("The first conference cannot be deleted. You can take it off the public list.");
+    if ((c.body as { slug?: unknown } | null)?.slug !== x.slug) bad("Type the address of the conference to confirm", 422);
+    const s = new Scope(c.all, x.id);
+    if ((await s.list<S.Registration>("registrations")).some((r) => r.invoice)) bad("This conference has invoices, which are accounting records. Take it off the public list instead.");
+    await c.all.deleteWhere("payments", "conference", x.id);
+    await c.all.clear(prefixOf(x.id));
+    await c.all.delete("conferences", x.id);
+    return { ok: true };
+  });
+  on("POST", "/site/admins", "site", async (c) => {
+    const { email } = parse(S.forgotSchema, c.body);
+    const [u] = await c.all.find<S.User>("users", "email", email);
+    if (!u) return bad("Nobody has an account with this email", 404);
+    await c.all.put("users", { ...u, admin: true } as S.User);
+    await log(c, `made ${u.name} a site administrator`);
+    return { ok: true };
+  });
+  on("DELETE", "/site/admins/:id", "site", async (c) => {
+    const u = await need<S.User>(c.all, "users", c.params[0]!, "User");
+    if (u.id === c.me.id) bad("You cannot remove your own access");
+    await c.all.put("users", { ...u, admin: false } as S.User);
+    await log(c, `removed ${u.name} as site administrator`);
+    return { ok: true };
+  });
+  /** For someone with access to the server who is locked out. Returns a path to choose a new password. */
+  const makeAdmin = (email: string) => deps.store.tx(async (all) => {
+    const [u] = await all.find<S.User>("users", "email", email.trim().toLowerCase());
+    if (!u) return null;
+    await all.put("users", { ...u, admin: true } as S.User);
+    return `/reset#${await resetToken(all, u.id, 24)}`;
+  });
+
   /* ---------- dispatch ---------- */
 
   async function handle(req: Request): Promise<Response> {
     try {
-      const path = req.path.replace(/\/+$/, "") || "/";
+      // /e/slug/… is the same API for another conference on this server.
+      const [, slug, rest] = /^\/e\/([\w-]+)(\/.*)?$/.exec(req.path) ?? [];
+      const path = (slug ? rest ?? "/" : req.path).replace(/\/+$/, "") || "/";
       const hits = routes.flatMap((r) => {
         const m = r.re.exec(path);
         return m ? [{ r, params: m.slice(1) }] : [];
@@ -919,18 +1087,24 @@ export function createApp(deps: Deps) {
       else if (path === "/contact") await limit(`contact:${ip}`, 8, 60);
 
       const mail: Email[] = [];
-      const run = async (s: Store): Promise<Response> => {
+      // Login only adds a session, and hashing is slow, so it does not hold the write lock.
+      const unlocked = req.method === "GET" || hit.r.slow || (path === "/auth/login" && deps.mode === "live");
+      const run = async (all: Store): Promise<Response> => {
+        const conf = slug && slug !== MAIN.slug ? (await all.find<S.ConferenceRecord>("conferences", "slug", slug))[0] : MAIN;
+        if (!conf) throw new HttpError(404, "There is no conference at this address");
+        const s = new Scope(all, conf.id);
         const tokenId = req.token ? await sha256(req.token) : null;
         const session = tokenId ? await s.get<Session>("sessions_auth", tokenId) : null;
         const user = session && session.expiresAt > stamp() ? await s.get<S.User>("users", session.userId) : null;
         if (hit.r.access !== "public" && !user) throw new HttpError(401, "Sign in to continue");
-        if (hit.r.access !== "public" && hit.r.access !== "user" && !can(user!.role, hit.r.access)) throw new HttpError(403, "Your role does not allow this");
-        const c: Ctx = { s, body: req.body, params: hit.params, user, me: user!, settings: await loadSettings(s), tokenId, mail };
+        const { access } = hit.r;
+        if (access === "site" ? !user!.admin : access !== "public" && access !== "user" && !can(user!.role, access)) throw new HttpError(403, "Your role does not allow this");
+        // Acting in a conference makes someone part of it.
+        if (user && !unlocked && !/^\/(auth|me|site|notifications)\b/.test(path) && !(await s.get("members", user.id))) await setRole(s, user.id, "member");
+        const c: Ctx = { s, all, conf, base: pathOf(conf), body: req.body, params: hit.params, user, me: user!, settings: await loadSettings(s), tokenId, mail };
         const body = await hit.r.run(c);
         return { status: 200, body, setToken: c.setToken };
       };
-      // Login only adds a session, and hashing is slow, so it does not hold the write lock.
-      const unlocked = req.method === "GET" || hit.r.slow || (path === "/auth/login" && deps.mode === "live");
       const res = await (unlocked ? run(deps.store) : deps.store.tx(run));
       // The change is already saved, so a mail outage must not report it as failed.
       if (mail.length && deps.sendEmails) {
@@ -944,6 +1118,6 @@ export function createApp(deps: Deps) {
       return { status: 500, body: { error: "Something went wrong on the server. Try again." } };
     }
   }
-  return { handle };
+  return { handle, makeAdmin };
 }
 export type App = ReturnType<typeof createApp>;

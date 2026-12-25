@@ -11,7 +11,7 @@ const SCHEMA = [
   `create table if not exists plenary_records (
      collection text not null, id text not null, data jsonb not null, primary key (collection, id))`,
   `create unique index if not exists plenary_user_email on plenary_records ((data->>'email')) where collection = 'users'`,
-  `create unique index if not exists plenary_ticket_code on plenary_records ((data->>'code')) where collection = 'registrations'`,
+  `create unique index if not exists plenary_ticket_codes on plenary_records (collection, (data->>'code')) where collection like '%registrations'`,
   `create index if not exists plenary_user_id on plenary_records (collection, (data->>'userId'))`,
 ];
 const LOCK = 7_536_201; // app-wide advisory lock: one write at a time
@@ -53,6 +53,10 @@ class Records implements Store {
     if (!/^\w+$/.test(field)) throw new Error("Bad field name");
     await this.q(`delete from plenary_records where collection = $1 and data->>'${field}' = $2`, [c, value]);
   }
+  async clear(prefix: string) {
+    if (!prefix) throw new Error("A prefix is needed");
+    await this.q("delete from plenary_records where starts_with(collection, $1)", [prefix]);
+  }
   tx<T>(fn: (s: Store) => Promise<T>) {
     return this.begin(fn);
   }
@@ -91,13 +95,19 @@ export async function connect(url: string): Promise<Db> {
     query: (sql, params) => pool.query(sql, params),
     async transaction(fn) {
       const client = await pool.connect();
+      let last: Promise<unknown> = Promise.resolve();
       try {
         await client.query("begin");
-        const out = await fn((sql, params) => client.query(sql, params));
+        const out = await fn((sql, params) => {
+          const run = last.then(() => client.query(sql, params)); // one connection runs one query at a time
+          last = run.catch(() => undefined);
+          return run;
+        });
         await client.query("commit");
         client.release();
         return out;
       } catch (e) {
+        await last;
         await client.query("rollback").then(() => client.release(), (err) => client.release(err));
         throw e;
       }

@@ -6,7 +6,9 @@ import { razorpay, stripe } from "../server/payments.js";
 import { createApp, type Email, type PaymentProvider } from "../shared/app.js";
 import { conferenceConfig } from "../conference.config.js";
 import { quote, toMinor } from "../shared/pricing.js";
-import type { Bootstrap, PublicQuestion, Registration, Role, Submission, Workspace } from "../shared/schema.js";
+import type { Bootstrap, PublicQuestion, Registration, Role, SiteAdmin, Submission, Workspace } from "../shared/schema.js";
+import { settingsSchema } from "../shared/schema.js";
+import { starterSettings } from "../shared/starter.js";
 import { MemoryStore, type Store } from "../shared/store.js";
 
 const PDF = Buffer.from("%PDF-1.4 test").toString("base64");
@@ -178,6 +180,109 @@ for (const [name, open] of Object.entries(backends))
       assert.equal((await u("GET", "/workspace")).status, 401);
     });
 
+    test("several conferences: shared accounts, separate everything else", async () => {
+      const at = (who: typeof visitor, slug: string): typeof visitor => (m, p, b) => who(m, `/e/${slug}${p}`, b);
+      const local = await signup("local");
+      assert.equal((await local("POST", "/site/conferences", { name: "X", slug: "x1" })).status, 403);
+      assert.equal((await local("GET", "/site")).status, 403);
+      assert.equal((await chair("POST", "/site/conferences", { name: "Second", slug: "Second 2028" })).status, 422);
+      const made = await chair("POST", "/site/conferences", { name: "Second", slug: "second", copyFrom: "main" });
+      assert.deepEqual(made.body, { path: "/e/second" });
+      assert.equal((await chair("POST", "/site/conferences", { name: "Again", slug: "second" })).status, 409);
+      const chair2 = at(chair, "second"), local2 = at(local, "second"), out2 = at(visitor, "second");
+      const b = await boot(out2);
+      assert.equal(b.settings.name, "Second");
+      assert.equal(b.settings.registrationOpen, false, "a copy starts closed");
+      assert.ok(b.content.tickets.length && b.content.pages.length && !b.content.sessions.length && !b.content.speakers.length);
+      assert.equal((await visitor("GET", "/e/nothing/bootstrap")).status, 404);
+
+      // A role in one conference gives nothing in the other.
+      const { id } = (await boot(local)).me!;
+      assert.equal((await chair2("PATCH", `/users/${id}`, { role: "organizer" })).status, 404, "not a member there yet");
+      assert.deepEqual((await chair2("POST", "/users", { name: "l", email: "local@test.org", role: "organizer" })).body, { path: null });
+      assert.equal((await boot(local2)).me!.role, "organizer");
+      assert.equal((await boot(local)).me!.role, "member");
+      assert.equal((await local2("PUT", "/settings", { ...b.settings, registrationOpen: true, name: "Second!" })).status, 200);
+      assert.notEqual((await boot()).settings.name, "Second!");
+      for (const [m, p, body] of [["GET", "/export"], ["PUT", "/settings", b.settings], ["POST", "/users", {}]] as const) assert.equal((await local(m, p, body)).status, 403);
+      // Saving a profile there must not carry the role over.
+      await local2("PATCH", "/me", { name: "local", affiliation: "", country: "", bio: "", expertise: [] });
+      assert.equal((await boot(local)).me!.role, "member");
+
+      // Its administrators see only its people, and cannot take over accounts used elsewhere.
+      const people = (await work(local2)).organizer!.users;
+      assert.deepEqual(people.map((u) => u.name).sort(), ["chair", "local"]);
+      const authorId = (await boot(author)).me!.id, chairId = (await boot(chair)).me!.id;
+      for (const uid of [authorId, chairId]) {
+        assert.notEqual((await local2("POST", `/users/${uid}/reset-link`)).status, 200);
+        assert.notEqual((await local2("DELETE", `/users/${uid}`)).status, 200);
+        assert.notEqual((await local2("PATCH", `/users/${uid}`, { role: "member" })).status, 200);
+      }
+      const author2 = at(author, "second");
+      const free = b.content.tickets.find((t) => t.price === 0)!;
+      const reg = (await author2("POST", "/registrations", { ticketId: free.id, badgeName: "a" })).body as Registration;
+      assert.equal(reg.status, "confirmed");
+      assert.ok(mails.some((m) => m.text.includes("https://conf.test/e/second/dashboard/ticket")));
+      assert.equal((await local2("POST", `/users/${authorId}/reset-link`)).status, 403, "the account is used elsewhere too");
+      assert.notEqual((await work(author)).registration?.id, reg.id);
+      assert.equal(((await visitor("GET", `/verify/${reg.code}`)).body as { valid: boolean }).valid, false);
+      assert.equal(((await out2("GET", `/verify/${reg.code}`)).body as { valid: boolean }).valid, true);
+
+      // Paying: the webhook has no conference in it.
+      const buyer = await signup("elsewhere"), buyer2 = at(buyer, "second");
+      const t = (await chair2("POST", "/content/tickets", { name: "Paid", price: 10, currency: "USD" })).body as { id: string };
+      await buyer2("POST", "/registrations", { ticketId: t.id, badgeName: "e" });
+      const pay = (await buyer2("POST", "/payments/bank")).body as { url: string };
+      const pid = pay.url.split("/").pop()!;
+      paid.set(pid, { paid: true, minor: 1000, currency: "USD" });
+      await visitor("POST", "/webhooks/bank", { id: pid });
+      const done = (await work(buyer2)).registration!;
+      assert.equal(done.status, "confirmed");
+      assert.equal(done.invoice!.number, "SECOND-0001", "its own invoice numbers");
+      const mine = (await buyer("GET", "/me/export")).body as { conferences: { conference: string }[] };
+      assert.deepEqual(mine.conferences.map((x) => x.conference).sort(), [(await boot()).settings.name, "Second!"].sort());
+      assert.equal((await buyer("POST", "/me/delete", { password })).status, 409, "registered in the other conference");
+
+      // Removing someone from one conference keeps their account.
+      await author2("POST", "/registrations/cancel");
+      assert.equal((await local2("DELETE", `/users/${authorId}`)).status, 200);
+      assert.ok((await boot(author)).me);
+
+      const site = (await chair("GET", "/site")).body as SiteAdmin;
+      const sid = site.conferences.find((x) => x.slug === "second")!.id;
+      const list = async () => ((await visitor("GET", "/conferences")).body as { conferences: unknown[] }).conferences.length;
+      assert.equal(await list(), 1);
+      await chair("PATCH", `/site/conferences/${sid}`, { slug: "renamed", listed: true });
+      assert.equal(await list(), 2);
+      assert.equal((await out2("GET", "/bootstrap")).status, 404);
+      assert.equal((await chair("POST", `/site/conferences/${sid}/delete`, { slug: "renamed" })).status, 409, "invoices are kept");
+      assert.equal((await chair("POST", "/site/conferences/main/delete", { slug: "main" })).status, 409);
+
+      const third = (await chair("POST", "/site/conferences", { name: "Third", slug: "third" })).body as { path: string };
+      const t3 = (await boot((m, p, x) => visitor(m, third.path + p, x))).settings;
+      assert.ok(!t3.upiId && !t3.taxId && !t3.taxLines.length, "nothing from the sample conference");
+      const id3 = ((await chair("GET", "/site")).body as SiteAdmin).conferences.find((x) => x.slug === "third")!.id;
+      assert.equal((await chair("POST", `/site/conferences/${id3}/delete`, { slug: "wrong" })).status, 422);
+      assert.equal((await chair("POST", `/site/conferences/${id3}/delete`, { slug: "third" })).status, 200);
+      assert.equal((await visitor("GET", "/e/third/bootstrap")).status, 404);
+      assert.ok((await boot()).content.tickets.length, "the others are untouched");
+    });
+
+    test("site administrators and recovery from the command line", async () => {
+      const second = await signup("second-admin");
+      assert.equal((await chair("POST", "/site/admins", { email: "second-admin@test.org" })).status, 200);
+      const me = (await boot(second)).me!;
+      assert.deepEqual([me.role, me.admin], ["organizer", true]);
+      assert.equal((await second("DELETE", `/site/admins/${me.id}`)).status, 409);
+      assert.equal((await chair("DELETE", `/site/admins/${me.id}`)).status, 200);
+      assert.equal((await boot(second)).me!.role, "member");
+      assert.equal(await app.makeAdmin("nobody@test.org"), null);
+      const token = (await app.makeAdmin("Second-Admin@test.org"))!.split("#")[1];
+      const back = as((await visitor("POST", "/auth/reset", { token, password: "a new long password" })).setToken);
+      assert.equal((await boot(back)).me!.admin, true);
+      await chair("DELETE", `/site/admins/${me.id}`);
+    });
+
     test("submission, blind review and decision", async () => {
       assert.equal((await author("POST", "/submissions", { ...paper, file: { name: "x.pdf", data: "bm90IGEgcGRm" } })).status, 422);
       const made = await author("POST", "/submissions", { ...paper, file: { name: "author-name.pdf", data: PDF } });
@@ -310,4 +415,15 @@ test("payment providers send the right requests", async () => {
   await stripe("sk", reply({ id: "cs_1", url: "https://stripe" })).create({ ...order, currency: "JPY", amount: 900 });
   assert.equal(new URLSearchParams(calls[2]!.body).get("line_items[0][price_data][unit_amount]"), "900");
   assert.equal((await stripe("sk", reply({ payment_status: "unpaid", amount_total: 900, currency: "jpy" })).status("cs_1")).paid, false);
+});
+
+test("a new install starts empty and closed", async () => {
+  const app = createApp({ store: new MemoryStore(), mode: "live", setupToken: "t" });
+  const r = await app.handle({ method: "POST", path: "/setup", body: { name: "A", email: "a@test.org", password, token: "t", conference: "Real Conf", timezone: "Asia/Kolkata", currency: "inr" } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const { settings: s, content } = (await app.handle({ method: "GET", path: "/bootstrap" })).body as Bootstrap;
+  assert.deepEqual([s.name, s.timezone, s.currency, s.contactEmail], ["Real Conf", "Asia/Kolkata", "INR", "a@test.org"]);
+  assert.ok(!s.upiId && !s.taxId && !s.legalName && !s.registrationOpen && !s.submissionsOpen);
+  assert.ok(Object.values(content).every((l) => l.length === 0));
+  assert.ok(settingsSchema.safeParse(starterSettings({ contactEmail: "a@test.org" })).success);
 });

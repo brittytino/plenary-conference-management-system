@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Bars, Meter, Ring, Trend, type Point } from "@/components/charts";
 import { Avatar, Empty, LinkButton, Pill, Status, Tabs } from "@/components/ui";
-import { useBoot, useWorkspace } from "@/lib/api";
+import { isDemo, useBoot, useWorkspace } from "@/lib/api";
 import { fmtMoney, fmtStamp, plural } from "@/lib/util";
 import { Head } from "./Dashboard";
 import { average } from "./Papers";
@@ -12,6 +12,28 @@ import { average } from "./Papers";
 const localDay = (d: Date | string) => new Intl.DateTimeFormat("en-CA", { dateStyle: "short" }).format(new Date(d));
 function lastDays(n: number) {
   return Array.from({ length: n }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (n - 1 - i)); return d; });
+}
+/** What is missing before this conference can open. Disappears when everything is done. */
+function Checklist() {
+  const { settings: s, content: c } = useBoot();
+  const paid = c.tickets.some((t) => t.price > 0);
+  const steps: [boolean, string, string][] = [
+    [Boolean(s.city && s.venueName), "Check the dates and add the venue", "/dashboard/settings?tab=Dates and place"],
+    [Boolean(s.description), "Write an introduction for the home page", "/dashboard/settings?tab=Basics"],
+    [s.topics.length > 0, "Add paper topics and guidelines", "/dashboard/settings?tab=Papers"],
+    [c.tickets.length > 0, "Add tickets", "/dashboard/tickets"],
+    [!paid || Boolean(s.legalName && s.paymentInstructions && !s.upiId.endsWith("@examplebank")), s.upiId.endsWith("@examplebank") ? "Replace the sample tax and payment details" : "Add your payment and invoice details", "/dashboard/settings?tab=Money and tax"],
+    [c.pages.length > 0, "Add your privacy, refund and conduct pages", "/dashboard/content?add=pages"],
+    [s.registrationOpen || s.submissionsOpen, "Open registration or the call for papers", "/dashboard/settings?tab=Tickets and schedule"],
+  ];
+  const left = steps.filter(([ok]) => !ok);
+  if (isDemo() || !left.length) return null;
+  return (
+    <section className="card mb-6 p-7">
+      <h2 className="text-xl font-bold">Get your conference ready</h2><p className="mt-1 text-muted">{steps.length - left.length} of {steps.length} done</p>
+      <ul className="mt-4 grid gap-2 sm:grid-cols-2">{left.map(([, text, to]) => <li key={text}><Link to={to} className="flex min-h-12 items-center gap-3 rounded-2xl bg-raised px-5 py-3 font-bold hover:bg-line/60"><span aria-hidden className="h-4 w-4 shrink-0 rounded-full border-2 border-current" />{text}</Link></li>)}</ul>
+    </section>
+  );
 }
 export function Overview() {
   const { content } = useBoot();
@@ -38,6 +60,7 @@ export function Overview() {
   return (
     <>
       <Head title="Overview"><LinkButton to="/dashboard/content?add=sessions" className="hidden sm:inline-flex">New session</LinkButton></Head>
+      <Checklist />
       <div className="grid gap-6 xl:grid-cols-[1fr_1fr_0.98fr]">
         <section className="accent flex flex-col rounded-card p-7 text-white">
           <h2 className="text-lg font-bold tracking-normal">Registrations</h2>

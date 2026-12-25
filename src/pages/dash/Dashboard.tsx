@@ -1,5 +1,5 @@
 import * as RD from "@radix-ui/react-dialog";
-import { Award, BadgeIndianRupee, Bell, CalendarDays, ContactRound, History, Expand, FileText, Gauge, Globe, IdCard, LogOut, Mail, Menu, PanelsTopLeft, ScanLine, ScrollText, Search, Settings2, Star, Ticket, UserRound, Users, type LucideIcon } from "lucide-react";
+import { Award, BadgeIndianRupee, Bell, CalendarDays, ContactRound, History, Expand, FileText, Gauge, Globe, IdCard, LogOut, Mail, LayoutGrid, Menu, PanelsTopLeft, ScanLine, ScrollText, Search, Settings2, Star, Ticket, UserRound, Users, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Spinner } from "@/App";
@@ -14,6 +14,8 @@ import * as Org from "./Organize";
 import { ContentPage } from "./Content";
 import { Badges, Certificates, InvoicePage, LetterPage } from "./Documents";
 import { ActivityPage, Reports } from "./Reports";
+import { ServerPage } from "./Server";
+import { base } from "@/lib/base";
 import { can, isStaff, type Cap } from "@shared/roles";
 
 interface Item { cap?: Cap; to: string; label: string; icon: LucideIcon; end?: boolean }
@@ -54,7 +56,7 @@ function Rail({ items, wide, onNavigate }: { items: Item[][]; wide: boolean; onN
         {items.map((group, i) => (
           <ul key={i} className={cn("space-y-1 px-4", i && "mt-3 border-t border-white/15 pt-3")}>
             {group.map((it) => (
-              <li key={it.to}><NavLink to={it.to} end={it.end} onClick={onNavigate} aria-label={it.label} {...hint(it.label)} className={({ isActive }) => cn("relative flex h-[42px] items-center gap-4 [@media(max-height:1099px)]:h-[38px] rounded-full transition", wide ? "px-5" : "justify-center", isActive ? "bg-[#a3a39d] text-[#10131f]" : "text-white/85 hover:bg-white/10")}>
+              <li key={it.to}><NavLink to={it.to} end={it.end} onClick={onNavigate} aria-label={it.label} {...hint(it.label)} className={({ isActive }) => cn("relative flex h-[42px] items-center gap-4 [@media(max-height:1099px)]:h-[36px] rounded-full transition", wide ? "px-5" : "justify-center", isActive ? "bg-[#a3a39d] text-[#10131f]" : "text-white/85 hover:bg-white/10")}>
                 {({ isActive }) => <><it.icon size={20} aria-hidden />{wide ? <span className="font-bold">{it.label}</span> : isActive && <span className="absolute right-2.5 h-1.5 w-1.5 rounded-full bg-[#10131f]" />}</>}
               </NavLink></li>
             ))}
@@ -88,7 +90,8 @@ export function Head({ title, children }: { title: string; children?: ReactNode 
   return (
     <header className="no-print mb-7 flex flex-wrap items-center gap-x-4 gap-y-3">
       <h1 className="mr-auto text-3xl font-bold sm:text-[2.6rem]">{title}</h1>
-      <Link to="/" className="hidden items-center gap-2 rounded-full bg-card px-5 py-3 text-sm font-bold hover:bg-raised xl:flex"><Globe size={17} aria-hidden />{s.name}</Link>
+      {(data?.conferences.length ?? 0) > 1 && <select aria-label="Conference" className="field w-auto max-w-[220px] text-sm font-bold" value={data!.conferences.find((c) => c.path === (base || "/"))?.path ?? data!.conferences.find((c) => c.name === s.name)?.path ?? ""} onChange={(e) => location.assign(`${e.target.value === "/" ? "" : e.target.value}/dashboard`)}>{data!.conferences.map((c) => <option key={c.path} value={c.path}>{c.name}</option>)}</select>}
+      <Link to="/" className="hidden items-center gap-2 rounded-full bg-card px-5 py-3 text-sm font-bold hover:bg-raised xl:flex"><Globe size={17} aria-hidden />{(data?.conferences.length ?? 0) > 1 ? "Website" : s.name}</Link>
       {searchable && <button type="button" onClick={() => setSearch(true)} className="flex min-h-11 items-center gap-2.5 rounded-full px-3 font-semibold text-muted hover:bg-card"><Search size={21} className="text-ink" aria-hidden /><span className="sr-only sm:not-sr-only">Search</span></button>}
       {children && <div className="order-last flex w-full gap-2 empty:hidden sm:order-none sm:w-auto">{children}</div>}
       <div className="flex">
@@ -128,7 +131,7 @@ export default function Dashboard() {
   const boss = me!.role === "organizer";
   const has = (cap: Cap) => can(me!.role, cap);
   const reviewer = has("review");
-  const items: Item[][] = isStaff(me!.role) ? [organize.filter((i) => !i.cap || has(i.cap)), [...mine, ...(reviewer ? [reviews] : [])]] : [[{ to: "/dashboard", label: "Overview", icon: Gauge, end: true }, ...mine, ...(reviewer ? [reviews] : []), { to: "/dashboard/profile", label: "Profile", icon: UserRound }]];
+  const items: Item[][] = isStaff(me!.role) ? [organize.filter((i) => !i.cap || has(i.cap)), [...mine, ...(reviewer ? [reviews] : [])], ...(me!.admin ? [[{ to: "/dashboard/server", label: "Conferences", icon: LayoutGrid }]] : [])] : [[{ to: "/dashboard", label: "Overview", icon: Gauge, end: true }, ...mine, ...(reviewer ? [reviews] : []), { to: "/dashboard/profile", label: "Profile", icon: UserRound }]];
   useEffect(() => setMenu(false), [pathname]);
   return (
     <div className="min-h-screen lg:pl-[104px] print:p-0">
@@ -171,6 +174,7 @@ export default function Dashboard() {
               <Route path="settings" element={<Org.SettingsPage />} />
               <Route path="activity" element={<ActivityPage />} />
             </>}
+            {me!.admin && <Route path="server" element={<ServerPage />} />}
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         )}

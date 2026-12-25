@@ -8,4 +8,4 @@ labels: bug
 
 **Steps to reproduce**
 
-**Demo mode or database? Browser?**
+**Demo, Docker or Vercel? Which version (shown under Conferences) and browser?**

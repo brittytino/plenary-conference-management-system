@@ -1,5 +1,7 @@
 import { conferenceConfig } from "../conference.config.js";
 import { quote } from "./pricing.js";
+import { MAIN } from "./scope.js";
+import { carryOver } from "./starter.js";
 import type * as S from "./schema.js";
 
 /* Everything here is fictional sample data. */
@@ -119,7 +121,7 @@ export function demoData(): Record<string, S.Rec[]> {
     expertise: role === "reviewer" ? [pick(topics), pick(topics)] : [],
   });
   const users: S.User[] = [
-    user("demo-organizer", "Noor Haddad", "organizer", "Levant School of Design", "Jordan", 60),
+    { ...user("demo-organizer", "Noor Haddad", "organizer", "Levant School of Design", "Jordan", 60), admin: true },
     user("demo-chair", "Tomas Reyes", "chair", "Deccan University", "Spain", 59),
     user("demo-finance", "Meera Iyer", "finance", "Lakeside Institute", "India", 58),
     user("demo-editor", "Clara Moretti", "editor", "Lakeside Institute", "Italy", 57),
@@ -188,7 +190,19 @@ export function demoData(): Record<string, S.Rec[]> {
   );
   return {
     ...content,
-    settings: [{ id: "installed", createdAt: at(60), value: true } as S.Rec, { id: "main", createdAt: at(60), value: conferenceConfig } as S.Rec],
+    site: [{ id: "installed", createdAt: at(60), value: true } as S.Rec],
+    conferences: [{ ...MAIN, createdAt: at(60) }, { id: "harbour", createdAt: at(10), slug: "harbour-health", listed: true } as S.ConferenceRecord],
+    members: users.map((u) => ({ id: u.id, createdAt: u.createdAt, role: u.role }) as S.Membership),
+    ...Object.fromEntries(Object.entries({
+      ...carryOver(content as unknown as S.Content),
+      members: [{ id: "demo-chair", createdAt: at(10), role: "organizer" } as S.Membership],
+      settings: [{ id: "main", createdAt: at(10), value: {
+        ...conferenceConfig, name: "Harbour Health 2028", edition: "1st National Meeting on Community Health Technology", tagline: "Two days on care that reaches everyone.", theme: "ocean",
+        description: "Harbour Health brings together clinics, public health teams and engineers from across India.", startDate: "2028-02-10", endDate: "2028-02-11", submissionDeadline: "2027-10-29",
+        city: "Kochi", venueName: "Harbour Hall", venueAddress: "Marine Drive, Kochi, Kerala, India", schedulePublished: false, invoicePrefix: "HH28-",
+      } } as S.Rec],
+    }).map(([n, rows]) => [`harbour/${n}`, rows])),
+    settings: [{ id: "main", createdAt: at(60), value: conferenceConfig } as S.Rec],
     counters: [{ id: "submissions", createdAt: at(1), value: 118 } as S.Rec, { id: "invoices", createdAt: at(1), value: invoices } as S.Rec],
     coupons: [{ id: "cou-1", createdAt: at(20), code: "SPEAKER25", percent: 25, limit: 40, until: "", ticketIds: [], note: "For invited speakers" } as S.Coupon],
     questions: [

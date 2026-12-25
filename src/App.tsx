@@ -2,8 +2,10 @@ import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Button } from "./components/ui";
 import { SiteLayout } from "./components/SiteLayout";
-import { useBootQuery } from "./lib/api";
+import { ApiError, useBootQuery } from "./lib/api";
 import * as Auth from "./pages/site/Auth";
+import { Directory } from "./pages/site/Directory";
+import { base } from "./lib/base";
 import { Home } from "./pages/site/Home";
 import * as Site from "./pages/site/Pages";
 import { Register } from "./pages/site/Register";
@@ -29,6 +31,7 @@ export function App() {
   useEffect(() => { if (theme) document.documentElement.dataset.theme = theme; }, [theme]);
   if (!data) {
     if (!error) return <Spinner />;
+    if (error instanceof ApiError && error.status === 404) return <main className="grid min-h-screen place-items-center p-6 text-center"><div><h1 className="text-3xl font-bold">Conference not found</h1><p className="mb-6 mt-2 text-muted">{error.message}. The link may be old.</p><a className="font-bold underline underline-offset-4" href="/conferences">See all conferences</a></div></main>;
     return (
       <main className="grid min-h-screen place-items-center p-6 text-center">
         <div><h1 className="text-3xl font-bold">The site could not load</h1><p className="mb-6 mt-2 text-muted">{error.message}</p><Button busy={isFetching} onClick={() => refetch()}>Try again</Button></div>
@@ -42,6 +45,8 @@ export function App() {
       <Suspense fallback={<Spinner />}>
         <Routes>
           <Route path="/dashboard/*" element={data.me ? <Dashboard /> : <SignInFirst />} />
+          <Route path="/conferences" element={<Directory />} />
+          {data.site.home === "directory" && !base && <Route path="/" element={<Directory />} />}
           <Route element={<SiteLayout />}>
             <Route index element={<Home />} />
             <Route path="about" element={<Site.About />} />

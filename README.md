@@ -33,7 +33,8 @@ An open-source conference management system: a 3D public site, call for papers, 
 | Editor | Edit the website and answer messages |
 | Finance | Handle registrations, tickets, payments, invoices, discounts and badges |
 | Programme chair | Assign reviewers and decide on papers |
-| Administrator | Everything, including roles, settings, backups of content and the activity log |
+| Administrator | Everything in one conference, including roles and settings |
+| Site administrator | Every conference on the server |
 
 The server checks permissions on every request.
 
@@ -50,7 +51,7 @@ Open http://localhost:5173 and sign in with any of the seven demo roles. With no
 
 ## Run it on your own server
 
-You need a Linux server with [Docker](https://docs.docker.com/engine/install/) and a domain whose DNS points to it. Ports 80 and 443 must be open.
+You need a Linux server with Docker and a domain that points to it.
 
 ```bash
 git clone <this repository> plenary && cd plenary
@@ -58,43 +59,22 @@ git clone <this repository> plenary && cd plenary
 docker compose up -d --build
 ```
 
-Open your domain and enter the setup token to create the administrator account. HTTPS certificates are created and renewed for you. To try it on your own computer, leave the domain empty and open http://localhost.
+Open your domain and enter the setup token. HTTPS, the database and daily backups are included. Releases also come with a ready-made image, so you do not have to build it.
 
-Four containers run: the web server (Caddy), the app, Postgres, and a daily backup.
+**[Self-hosting guide](docs/self-hosting.md)**: releases, email, payments, updates, backups, your own web server, and what to do when you are locked out.
 
-| Task | Command |
-| :-- | :-- |
-| Update | `git pull && docker compose up -d --build` |
-| See the logs | `docker compose logs -f app` |
-| Back up now | `docker compose exec backup sh /backup.sh` |
-| Restore | `./docker/restore.sh backups/plenary-….dump` |
+### Several conferences on one server
 
-Backups are kept in `./backups` for two weeks. Copy them to another machine as well, because they do not help if this server is lost.
-
-### Email and payments
-
-Edit `.env`, then run `docker compose up -d`.
-
-| Setting | Purpose |
-| :-- | :-- |
-| `SMTP_URL`, `EMAIL_FROM` | Email through any mail server. `RESEND_API_KEY` is an alternative to `SMTP_URL` |
-| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Razorpay: UPI, cards, net banking |
-| `STRIPE_SECRET_KEY` | Stripe: cards in many currencies |
-
-Payments are confirmed when the attendee returns to the site. To also catch people who close the page, add a webhook at the provider: `https://your-domain/api/webhooks/razorpay` for `payment_link.paid`, or `https://your-domain/api/webhooks/stripe` for `checkout.session.completed`. Your payment account must allow the currencies you sell in. Try a payment in the provider's test mode before you open registration.
-
-### More than one conference
-
-One installation runs one conference. For another, clone into a new folder and give it its own `.env`. Two installations on one server need different `COMPOSE_PROJECT_NAME`, `HTTP_PORT` and `HTTPS_PORT` values and a shared proxy in front. To start next year's edition, export the content under **Settings → Backup** and import it into the new site.
+An institution can run all its conferences on one installation. Each has its own address, website, team, papers, tickets, invoices and colours. People keep one account and can have a different role in each. Start next year's edition as a copy of this year's.
 
 ## Or use Vercel
 
-Import the repository in [Vercel](https://vercel.com/new), add a Postgres database under **Storage**, set `SETUP_TOKEN` to a long random value and redeploy. The email and payment settings above work there too. Without a database the site runs as a demo.
+Import the repository in [Vercel](https://vercel.com/new), add a Postgres database under **Storage**, set `SETUP_TOKEN` to a long random value and redeploy. The email and payment settings work there too. Without a database the site runs as a demo.
 
 ## Make it yours
 
-- **`conference.config.ts`** holds the default name, dates, topics, texts and theme. It also sets the title and description used in link previews.
-- **`shared/seed.ts`** holds the sample content.
+- **The dashboard** has the name, dates, texts, tickets, taxes and theme of each conference. You do not need to edit code.
+- **`conference.config.ts`** and **`shared/seed.ts`** hold the sample conference used by the demo.
 - **`src/index.css`** holds the colours. A theme is three variables.
 - **`src/components/Scene.tsx`** is the 3D scene. After changing it, run `scripts/render-shapes.mjs` to refresh the still images.
 
@@ -104,7 +84,7 @@ Import the repository in [Vercel](https://vercel.com/new), add a Postgres databa
 - **Refunds**: make them at your bank or payment provider, then record them in the dashboard.
 - **Language**: the interface is in English.
 - **Files**: papers are PDFs up to 3 MB, stored in the database.
-- **Scale**: the dashboard loads all records at once and writes run one at a time. That suits events with up to a few thousand people.
+- **Scale**: the dashboard loads all records at once and writes run one at a time. That suits conferences with up to a few thousand people.
 - **Email addresses** are not verified at sign-up.
 
 ## How it is built
@@ -112,7 +92,7 @@ Import the repository in [Vercel](https://vercel.com/new), add a Postgres databa
 React, TypeScript, Vite, Tailwind CSS and three.js.
 
 ```
-conference.config.ts   your defaults
+conference.config.ts   the sample conference
 shared/                rules, validation and permissions (runs on the server and in the demo)
 server/                Postgres, email, payments and HTTP
 docker/                setup, web server and backups
@@ -132,7 +112,7 @@ tests/                 API and browser tests
 
 ## Contributing
 
-Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for vulnerabilities.
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), the [code of conduct](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md) for vulnerabilities.
 
 ## License
 

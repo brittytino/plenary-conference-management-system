@@ -97,14 +97,16 @@ async function live() {
   const chair = await person(base, errors);
   await chair.go("/");
   await chair.see("Set up your conference");
-  await chair.fill("Name", "Chair Person");
+  await chair.fill("Conference name", "Testconf");
+  await chair.fill("Your name", "Chair Person");
   await chair.fill("Email", "chair@example.org");
   await chair.fill("Password", "a long password");
   await chair.fill("Setup token", setupToken);
-  await chair.page.getByLabel(/^Add sample/).check();
+  await chair.page.getByLabel(/^Fill it with a sample/).check();
   await chair.click("Create site");
-  await chair.page.waitForURL("**/dashboard/settings");
-  await chair.fill("Short name", "Testconf");
+  await chair.page.waitForURL("**/dashboard");
+  await chair.see("Replace the sample tax and payment details");
+  await chair.go("/dashboard/settings");
   await chair.page.getByLabel("Colours").selectOption("ocean");
   await chair.click("Save settings");
   await chair.see("Settings saved");
@@ -207,6 +209,35 @@ async function live() {
   await visitor.see("Message sent");
   await chair.go("/dashboard/messages");
   await chair.see("Hello there");
+
+  // A second conference: copied from the first, with its own address, people and roles.
+  await chair.go("/dashboard/server");
+  await chair.click("New conference");
+  const form = chair.page.getByRole("dialog");
+  await form.getByLabel("Name", { exact: false }).first().fill("Next Conf 2028");
+  await form.getByLabel("Start from").selectOption({ label: "A copy of Testconf" });
+  await form.getByLabel(/^Show on the public list/).check();
+  await chair.click("Create");
+  await chair.page.waitForURL("**/e/next-conf-2028/dashboard");
+  await chair.see("Get your conference ready");
+  await chair.go("/e/next-conf-2028/dashboard/settings?tab=Tickets and schedule");
+  await chair.page.getByLabel("Registration is open").check();
+  await chair.click("Save settings");
+  await chair.see("Settings saved");
+  await author.go("/e/next-conf-2028/");
+  await author.see("Next Conf 2028");
+  await author.go("/e/next-conf-2028/register");
+  await author.click("Choose Online");
+  await author.page.getByRole("button", { name: /^Register/ }).last().click();
+  await author.click("Open my ticket", "link");
+  await author.page.waitForURL("**/e/next-conf-2028/dashboard/ticket");
+  await door.go("/e/next-conf-2028/dashboard");
+  await door.see("Hello, Val");
+  assert.equal(await door.page.getByText("Your work as volunteer").count(), 0);
+  await visitor.go("/conferences");
+  await visitor.page.getByRole("link", { name: /Next Conf 2028/ }).click();
+  await visitor.page.waitForURL("**/e/next-conf-2028");
+  assert.match(await (await fetch(`${base}/e/next-conf-2028`)).text(), /<title>Next Conf 2028<\/title>/);
 
   // A change without our header (a cross-site form) is refused, and so is a member acting as organizer.
   assert.equal((await fetch(`${base}/api/contact`, { method: "POST", body: "{}" })).status, 403);

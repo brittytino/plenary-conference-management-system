@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { base } from "@/lib/base";
 import { can, ROLE_INFO, type Cap } from "@shared/roles";
 import { Button, ConfirmButton, Empty, Form, LinkButton, Modal, Paragraphs, Status, TextLink } from "@/components/ui";
 import { api, useAct, useBoot, useWorkspace } from "@/lib/api";
@@ -134,7 +135,7 @@ function YourData() {
     <section className="card p-7">
       <h2 className="text-xl font-bold">Your data</h2><p className="mb-4 mt-1 text-muted">Download what we hold about you, or delete your account.</p>
       <div className="flex flex-wrap gap-2"><Button kind="soft" small onClick={async () => { try { save("my-data.json", JSON.stringify(await api("GET", "/me/export"), null, 2), "application/json"); } catch (e) { toast.error((e as Error).message); } }}>Download my data</Button><Button kind="danger" small onClick={() => setOpen(true)}>Delete my account</Button></div>
-      <Modal open={open} onClose={() => setOpen(false)} title="Delete your account?"><p className="mb-5 text-muted">This cannot be undone. Accounts with papers or an active registration cannot be deleted, and invoices are kept as accounting records.</p><Form submit="Delete my account" fields={[{ key: "password", label: "Your password", type: "password", required: true, autoComplete: "current-password" }]} onSubmit={async (v) => { await api("POST", "/me/delete", v); location.assign("/"); }} /></Modal>
+      <Modal open={open} onClose={() => setOpen(false)} title="Delete your account?"><p className="mb-5 text-muted">This cannot be undone. Accounts with papers or an active registration cannot be deleted, and invoices are kept as accounting records.</p><Form submit="Delete my account" fields={[{ key: "password", label: "Your password", type: "password", required: true, autoComplete: "current-password" }]} onSubmit={async (v) => { await api("POST", "/me/delete", v); location.assign(base || "/"); }} /></Modal>
     </section>
   );
 }

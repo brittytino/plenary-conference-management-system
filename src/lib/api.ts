@@ -1,6 +1,7 @@
 import type { Bootstrap, Workspace } from "@shared/schema";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { base } from "./base";
 
 export class ApiError extends Error {
   constructor(
@@ -19,7 +20,7 @@ export const isDemo = () => mode === "demo";
 async function live(method: string, path: string, body?: unknown): Promise<Raw | "no-backend"> {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, {
+    res = await fetch(`/api${base}${path}`, {
       method,
       headers: { "X-Plenary": "1", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -47,7 +48,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
       res = r;
     }
   }
-  res ??= await (await import("./demo-store")).demoRequest(method, path, body);
+  res ??= await (await import("./demo-store")).demoRequest(method, base + path, body);
   if (res.status >= 400) {
     const e = res.body as { error?: string; fields?: Record<string, string> };
     throw new ApiError(res.status, e.error ?? "Something went wrong", e.fields);

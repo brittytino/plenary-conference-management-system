@@ -5,7 +5,7 @@ import { MemoryStore } from "@shared/store";
 /* Demo mode: the same app core as the server, saved in this browser. */
 
 type Data = MemoryStore["data"];
-const KEY = "data-v1";
+const KEY = "data-v2";
 
 const open = () =>
   new Promise<IDBDatabase>((ok, fail) => {

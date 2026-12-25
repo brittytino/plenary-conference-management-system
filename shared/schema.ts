@@ -189,14 +189,43 @@ export interface User extends Rec {
   country: string;
   bio: string;
   expertise: string[];
+  /** The role in the conference being viewed. Saved per conference, see Membership. */
   role: Role;
+  /** Runs the whole server: every conference, and who else is an administrator. */
+  admin?: boolean;
   passwordHash?: string;
+}
+/** A person's role in one conference. The id is the user's id. */
+export interface Membership extends Rec {
+  role: Role;
+}
+export interface ConferenceRecord extends Rec {
+  slug: string;
+  /** Shown on the public list of conferences. */
+  listed: boolean;
+}
+const slug = z.string().trim().toLowerCase().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lowercase letters, numbers and hyphens").min(2, "Use at least 2 characters").max(40).refine((v) => v !== "main", "Choose another address");
+export const newConferenceSchema = z.object({ name: required(80), slug, listed: z.boolean().default(false), copyFrom: z.string().max(60).default("") });
+export const editConferenceSchema = z.object({ slug: slug.optional(), listed: z.boolean() });
+export const siteSchema = z.object({ name: required(120), home: z.enum(["conference", "directory"]) });
+export type Site = z.infer<typeof siteSchema>;
+export interface ConferenceSummary extends Pick<Settings, "name" | "edition" | "startDate" | "endDate" | "city" | "country" | "theme"> {
+  id: string;
+  /** Address on this server: "/" or "/e/slug". */
+  path: string;
+}
+export interface SiteAdmin {
+  site: Site;
+  conferences: (ConferenceSummary & { slug: string; listed: boolean; people: number; registrations: number; papers: number })[];
+  admins: { id: string; name: string; email: string }[];
 }
 export type PublicUser = Omit<User, "passwordHash">;
 
 const password = z.string().min(10, "Use at least 10 characters").max(200);
 export const signupSchema = z.object({ name: required(120), email, password, affiliation: text(160).default("") });
-export const setupSchema = signupSchema.extend({ token: z.string().max(300), sample: z.boolean().default(false) });
+export const setupSchema = signupSchema.extend({ token: z.string().max(300), sample: z.boolean().default(false),
+  conference: text(80).default(""), timezone: timezone.default("UTC"), currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "Use a three-letter code such as INR").default("INR"),
+});
 export const inviteSchema = z.object({ name: required(120), email, affiliation: text(160).default(""), role: z.enum(ROLES) });
 export const loginSchema = z.object({ email, password: z.string().min(1, "Enter your password").max(200) });
 export const forgotSchema = z.object({ email });
@@ -343,6 +372,7 @@ export const broadcastSchema = z.object({
 });
 
 export interface Bootstrap {
+  site: Site & { listed: number };
   settings: Settings;
   content: Content;
   me: PublicUser | null;
@@ -360,6 +390,8 @@ export type Assignment = Pick<Submission, "id" | "number" | "title" | "abstract"
   review: Review | null;
 };
 export interface Workspace {
+  /** Conferences on this server that the person belongs to. */
+  conferences: { name: string; path: string }[];
   registration: Registration | null;
   submissions: OwnSubmission[];
   assignments: Assignment[];

@@ -33,5 +33,5 @@ SETUP_TOKEN=$token
 ENV
 echo
 echo "Saved .env. Next:"
-echo "  docker compose up -d --build"
+if [ -e Dockerfile ]; then echo "  docker compose up -d --build"; else echo "  docker compose up -d"; fi
 echo "Then open $url and enter this setup token: $token"

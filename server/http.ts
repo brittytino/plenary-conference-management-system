@@ -8,7 +8,7 @@ const COOKIE = "plenary_session";
 const MAX_BODY = 4_400_000; // just under Vercel's request limit
 
 let app: Promise<App> | undefined;
-function getApp(env: NodeJS.ProcessEnv): Promise<App> | null {
+export function getApp(env: NodeJS.ProcessEnv): Promise<App> | null {
   const url = env.DATABASE_URL || env.POSTGRES_URL;
   if (!url) return null;
   app ??= (async () => {
@@ -43,6 +43,23 @@ async function readBody(req: IncomingMessage & { body?: unknown }): Promise<unkn
   if (Buffer.isBuffer(raw)) raw = raw.toString("utf8");
   if (typeof raw === "string") return raw ? JSON.parse(raw) : undefined;
   return raw;
+}
+
+const metas = new Map<string, { at: number; value: { title: string; description: string } | null }>();
+/** Title and description of the conference at this address, for link previews. */
+export async function pageMeta(path: string) {
+  const slug = /^\/e\/([\w-]+)/.exec(path)?.[1] ?? "";
+  const list = !slug && /^\/(conferences\/?)?$/.test(path);
+  const key = slug || (list ? path : "");
+  const known = metas.get(key);
+  if (known && Date.now() - known.at < 30_000) return known.value;
+  const app = await getApp(process.env);
+  const out = await app?.handle({ method: "GET", path: `${slug && `/e/${slug}`}/meta` });
+  const m = out?.status === 200 ? (out.body as { title: string; description: string; site: { name: string; home: string } }) : null;
+  const value = m && (list && (path !== "/" || m.site.home === "directory") ? { title: m.site.name, description: "" } : m);
+  if (metas.size > 500) metas.clear();
+  metas.set(key, { at: Date.now(), value });
+  return value;
 }
 
 /** Handles /api/* for Vercel, the Vite dev server and the standalone server. */

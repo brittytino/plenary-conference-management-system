@@ -4,6 +4,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { Printer } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
+import { base } from "@/lib/base";
 import { Logo } from "@/components/SiteLayout";
 import { Button, Empty, Inputs, Tabs, type Values } from "@/components/ui";
 import { useBoot, useWorkspace } from "@/lib/api";
@@ -105,7 +106,7 @@ export function Certificates() {
         <p className="mt-auto text-lg font-semibold">Certificate of {KINDS[kind].toLowerCase()}</p>
         <p className="text-[clamp(1.4rem,4.6vw,3.4rem)] font-extrabold leading-tight tracking-tight">{name}</p>
         <p className="mt-2 max-w-[74%] text-sm sm:text-lg">{line} {s.name}{s.edition && `, ${s.edition},`} in {s.city}, {s.country}, {fmtRange(s.startDate, s.endDate)}.</p>
-        <div className="mt-auto flex items-end justify-between gap-6 text-sm"><div>{s.signatoryName && <><p className="border-t border-[#10131f] pt-1.5 font-bold">{s.signatoryName}</p><p>{s.signatoryTitle}</p></>}</div>{kind !== "review" && <p className="nums text-right">Verify at<br />{location.host}/verify/{r!.code}</p>}</div>
+        <div className="mt-auto flex items-end justify-between gap-6 text-sm"><div>{s.signatoryName && <><p className="border-t border-[#10131f] pt-1.5 font-bold">{s.signatoryName}</p><p>{s.signatoryTitle}</p></>}</div>{kind !== "review" && <p className="nums text-right">Verify at<br />{location.host}{base}/verify/{r!.code}</p>}</div>
       </article>
     </>
   );

@@ -29,7 +29,7 @@ const allLinks = [["Schedule", "/schedule"], ["Speakers", "/speakers"], ["Call f
 const fixed = [["Committee", "/committee"], ["Contact", "/contact"], ["Verify a certificate", "/verify"]] as const;
 
 export function SiteLayout() {
-  const { settings: s, me, papers, content } = useBoot();
+  const { settings: s, me, papers, content, site } = useBoot();
   const links = allLinks.filter(([, to]) => to !== "/papers" || papers.length > 0);
   const more = [...fixed, ...content.pages.map((p) => [p.title, `/p/${p.slug}`] as const)];
   const [open, setOpen] = useState(false);
@@ -72,6 +72,7 @@ export function SiteLayout() {
           <ul className="space-y-2.5 font-semibold">
             {more.map(([l, to]) => <li key={to}><Link className="hover:underline" to={to}>{l}</Link></li>)}
             <li><a className="hover:underline" href={`mailto:${s.contactEmail}`}>{s.contactEmail}</a></li>
+            {site.listed > 1 && <li><a className="hover:underline" href="/conferences">All conferences</a></li>}
             {s.website && <li><a className="hover:underline" href={s.website}>Website</a></li>}
             {s.linkedin && <li><a className="hover:underline" href={s.linkedin}>LinkedIn</a></li>}
           </ul>

@@ -1,7 +1,7 @@
 {
   "name": "plenary",
   "version": "1.0.0",
-  "description": "Open-source conference platform: a 3D website, call for papers, peer review, registration, check-in and an organizer dashboard.",
+  "description": "Open-source, self-hosted conference management: website, call for papers, peer review, registration, payments, check-in and certificates.",
   "license": "MIT",
   "type": "module",
   "engines": {

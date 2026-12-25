@@ -14,6 +14,8 @@ export interface Store {
   putMany(collection: string, records: Rec[]): Promise<void>;
   delete(collection: string, id: string): Promise<void>;
   deleteWhere(collection: string, field: string, value: string): Promise<void>;
+  /** Deletes every collection whose name starts with `prefix`. */
+  clear(prefix: string): Promise<void>;
   /** Runs `fn` alone: writes are serialized and rolled back if it throws. */
   tx<T>(fn: (store: Store) => Promise<T>): Promise<T>;
 }
@@ -50,6 +52,9 @@ export class MemoryStore implements Store {
   }
   async deleteWhere(c: string, field: string, value: string) {
     for (const r of await this.find(c, field, value)) await this.delete(c, r.id);
+  }
+  async clear(prefix: string) {
+    for (const c of Object.keys(this.data)) if (c.startsWith(prefix)) delete this.data[c];
   }
   tx<T>(fn: (s: Store) => Promise<T>): Promise<T> {
     const run = this.queue.then(async () => {

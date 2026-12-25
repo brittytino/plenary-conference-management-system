@@ -1,4 +1,5 @@
 # Run ./docker/setup.sh first. It writes .env with your domain and random secrets.
+# Settings and other ways to run it: docs/self-hosting.md
 name: ${COMPOSE_PROJECT_NAME:-plenary}
 services:
   web:
@@ -15,7 +16,7 @@ services:
 
   app:
     build: .
-    image: plenary
+    image: ${PLENARY_IMAGE:-plenary}
     restart: unless-stopped
     init: true
     read_only: true

@@ -91,8 +91,8 @@ export function Setup() {
     <main className="mx-auto max-w-xl px-5 py-14">
       <Logo className="h-14" />
       <h1 className="mt-6 text-4xl font-bold">Set up your conference</h1>
-      <p className="mb-8 mt-3 text-lg text-muted">Create the first administrator account. You can add the details of your conference next.</p>
-      <div className="card p-7"><Form initial={{ sample: false }} submit="Create site" onSubmit={(v) => enter("/setup", v, "/dashboard/settings")} fields={[f.name, f.email, f.affiliation, f.fresh, { key: "token", label: "Setup token", type: "password", required: true, autoComplete: "off", hint: "The value of the SETUP_TOKEN environment variable" }, { key: "sample", label: "Add sample speakers, sessions and tickets", type: "check", hint: "Useful for a first look. You can delete them later." }]} /></div>
+      <p className="mb-8 mt-3 text-lg text-muted">Create the administrator account and name your first conference. Nothing is open to the public until you turn it on.</p>
+      <div className="card p-7"><Form initial={{ sample: false, currency: "INR", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata" }} submit="Create site" onSubmit={(v) => enter("/setup", v, "/dashboard")} fields={[{ key: "conference", label: "Conference name", required: true, hint: "Such as Meridian 2027" }, { key: "timezone", label: "Time zone", required: true, half: true, hint: "Such as Asia/Kolkata" }, { key: "currency", label: "Main currency", required: true, half: true, hint: "Three letters, such as INR" }, { ...f.name, label: "Your name" }, f.email, f.affiliation, f.fresh, { key: "token", label: "Setup token", type: "password", required: true, autoComplete: "off", hint: "Printed by the setup script, and saved as SETUP_TOKEN" }, { key: "sample", label: "Fill it with a sample conference", type: "check", hint: "For a first look only. It includes made-up tax and payment details." }]} /></div>
     </main>
   );
 }

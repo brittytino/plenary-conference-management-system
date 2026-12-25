@@ -24,6 +24,7 @@
   --s4: #c93a8c;
   color-scheme: light;
 }
+[data-theme="coral"] { --a1: 226 84 46; --a2: 214 52 128; }
 [data-theme="ocean"] { --a1: 0 121 168; --a2: 74 78 214; --tile: 196 224 240; }
 [data-theme="forest"] { --a1: 17 128 92; --a2: 74 120 20; --tile: 203 230 212; }
 [data-theme="violet"] { --a1: 122 70 220; --a2: 196 48 150; --tile: 224 209 246; }
