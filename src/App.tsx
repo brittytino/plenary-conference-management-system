@@ -1,6 +1,7 @@
 import { root } from "@/lib/root";
 import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Analytics } from "./components/Analytics";
 import { Button } from "./components/ui";
 import { SiteLayout } from "./components/SiteLayout";
 import { ApiError, useBootQuery } from "./lib/api";
@@ -43,6 +44,7 @@ export function App() {
   return (
     <>
       <ScrollToTop />
+      <Analytics />
       <Suspense fallback={<Spinner />}>
         <Routes>
           <Route path="/dashboard/*" element={data.me ? <Dashboard /> : <SignInFirst />} />

@@ -1,3 +1,4 @@
+import { useCaptcha } from "@/components/Captcha";
 import { BadgeCheck, Download, Pin, SearchX } from "lucide-react";
 import { useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
@@ -102,16 +103,17 @@ export function News() {
 export function Contact() {
   const { settings: s, me } = useBoot();
   const [sent, setSent] = useState(false);
+  const captcha = useCaptcha();
   usePageTitle("Contact", s.name);
   return (
     <>
       <PageHead title="Contact">Write to the organizers here or at <a className="font-bold text-ink underline underline-offset-4" href={`mailto:${s.contactEmail}`}>{s.contactEmail}</a>.</PageHead>
       <div className="wrap"><div className="card max-w-2xl p-7 sm:p-9">
         {sent ? <div role="status"><h2 className="text-2xl font-bold">Message sent</h2><p className="mt-2 text-muted">The organizers will reply by email.</p></div> : (
-          <Form initial={{ name: me?.name ?? "", email: me?.email ?? "" }} submit="Send message" onSubmit={async (v) => { await api("POST", "/contact", v); setSent(true); }} fields={[
+          <Form initial={{ name: me?.name ?? "", email: me?.email ?? "" }} submit="Send message" onSubmit={async (v) => { await captcha.send((x) => api("POST", "/contact", { ...v, ...x })); setSent(true); }} fields={[
             { key: "name", label: "Name", required: true, half: true, autoComplete: "name" }, { key: "email", label: "Email", type: "email", required: true, half: true, autoComplete: "email" },
             { key: "subject", label: "Subject", required: true }, { key: "body", label: "Message", type: "area", required: true },
-          ]} />
+          ]}>{captcha.box}</Form>
         )}
       </div></div>
     </>

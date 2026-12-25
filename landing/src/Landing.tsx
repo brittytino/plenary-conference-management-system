@@ -1,3 +1,4 @@
+import { builtin, KINDS } from "@shared/plugins/index";
 import { ROLE_INFO } from "@shared/roles";
 import { ROLES, THEMES } from "@shared/schema";
 import * as Acc from "@radix-ui/react-accordion";
@@ -5,7 +6,7 @@ import { ArrowRight, Check, Copy, Github, Plus } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Hero3D } from "@/components/Hero3D";
 import { cn } from "@/lib/cn";
-import { GUIDE, REPO } from "./site";
+import { GUIDE, PLUGINS, REPO } from "./site";
 
 type Theme = (typeof THEMES)[number];
 
@@ -37,10 +38,12 @@ const AREAS: [string, string[]][] = [
   ["Afterwards", ["Certificates for attending, presenting and reviewing", "A public page to verify each one", "Session feedback and CSV files"]],
 ];
 
+const SERVICES = KINDS.map((k) => [{ email: "Email", payment: "Payments", alert: "Alerts and automation", captcha: "Spam protection", analytics: "Visitor statistics" }[k], builtin.filter((p) => p.kind === k).map((p) => p.name)] as const);
+
 const FAQ: [string, string][] = [
-  ["What does it cost?", "Nothing. Plenary is free under the MIT licence, also for commercial events. You pay for your own server and domain, and the usual fees if you use Razorpay or Stripe."],
+  ["What does it cost?", "Nothing. Plenary is free under the MIT licence, also for commercial events. You pay for your own server and domain, and the usual fees of the payment and email providers you choose."],
   ["What do I need to run it?", "A Linux server with Docker and a domain that points to it. The setup script creates the passwords, and HTTPS certificates are handled for you."],
-  ["Can people pay online?", "Yes. Attendees can scan a UPI code, send a bank transfer, or pay through Razorpay or Stripe if you connect your own account. UPI and bank payments are confirmed by your finance team."],
+  ["Can people pay online?", "Yes. Attendees can scan a UPI code, send a bank transfer, or pay through Razorpay, Stripe, PhonePe, Cashfree, PayPal, Mollie or Paystack if you connect your own account. UPI and bank payments are confirmed by your finance team."],
   ["Does it handle GST?", "You enter your tax lines, such as CGST 9% and SGST 9%, or VAT in another country, and Plenary puts them on numbered invoices. It does not file returns or register e-invoices, so check with your accountant which taxes apply."],
   ["Can one server run several conferences?", "Yes. Each has its own address, website, team, papers, tickets and invoice numbers. People keep one account and can have a different role in each."],
   ["How large can a conference be?", "It is designed for conferences with up to a few thousand people."],
@@ -99,6 +102,11 @@ export function Landing() {
         </section>
 
         <India theme={theme} />
+
+        <section id="integrations" className="wrap mt-28 grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
+          <div><h2 className="h-sec">Use the services you already have</h2><p className="mt-4 text-lg text-muted">Add your own accounts and keys in the dashboard. If one email provider fails, the next one takes over. Something missing? A plugin is a single file.</p><p className="mt-6"><a href={PLUGINS} className="font-bold underline decoration-2 underline-offset-4">How plugins work</a></p></div>
+          <dl className="space-y-7">{SERVICES.map(([title, names]) => <div key={title}><dt className="text-lg font-bold">{title}</dt><dd className="mt-3 flex flex-wrap gap-2">{names.map((n) => <span key={n} className="rounded-full bg-card px-4 py-2 font-semibold">{n}</span>)}</dd></div>)}</dl>
+        </section>
 
         <section className="wrap mt-28 grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
           <div><h2 className="h-sec">Everyone sees only their part</h2><p className="mt-4 text-lg text-muted">Volunteers check people in without seeing payments. Finance handles invoices without touching reviews. The server checks every request.</p><p className="mt-6"><a href={DEMO} className="font-bold underline decoration-2 underline-offset-4">Try each role in the demo</a></p></div>
@@ -165,7 +173,7 @@ function India({ theme }: { theme: Theme }) {
         <div>
           <h2 className="h-sec">Ready for India, and for guests from abroad</h2>
           <p className="mt-4 text-lg text-muted">Sell one ticket in rupees and another in dollars. Local delegates scan a UPI code with the amount filled in. Visitors from other countries print an invitation letter for their visa.</p>
-          <ul className="mt-7 space-y-3 text-lg font-semibold">{["Numbered tax invoices with CGST and SGST, VAT, or no tax", "GSTIN or tax ID of the buyer's institution", "UPI, bank transfer, Razorpay and Stripe", "Any currency and any time zone"].map((x) => <li key={x} className="flex gap-3"><Check size={22} aria-hidden className="mt-0.5 shrink-0 text-a2" />{x}</li>)}</ul>
+          <ul className="mt-7 space-y-3 text-lg font-semibold">{["Numbered tax invoices with CGST and SGST, VAT, or no tax", "GSTIN or tax ID of the buyer's institution", "UPI, bank transfer, Razorpay, PhonePe, Cashfree and Stripe", "Any currency and any time zone"].map((x) => <li key={x} className="flex gap-3"><Check size={22} aria-hidden className="mt-0.5 shrink-0 text-a2" />{x}</li>)}</ul>
         </div>
         <div className="relative mx-auto h-[540px] w-full max-w-[540px]">
           <div className="accent absolute inset-x-0 bottom-0 top-24 rounded-card" />

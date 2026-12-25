@@ -1,0 +1,20 @@
+// Posts Plenary's alerts to an ntfy topic (https://ntfy.sh), so they reach your phone.
+export default {
+  id: "ntfy",
+  kind: "alert",
+  name: "ntfy",
+  about: "Push messages to your phone.",
+  help: "https://docs.ntfy.sh",
+  fields: [
+    { key: "url", label: "Topic address", type: "url", required: true, default: "https://ntfy.sh/my-conference", target: true },
+    { key: "token", label: "Access token", type: "password", secret: true, hint: "Only for protected topics" },
+  ],
+  connect: (values, { request }) => ({
+    send: (alert) =>
+      request(values.url, {
+        method: "POST",
+        headers: { ...(values.token && { Authorization: `Bearer ${values.token}` }) },
+        body: `${alert.conference}: ${alert.text}`,
+      }),
+  }),
+};

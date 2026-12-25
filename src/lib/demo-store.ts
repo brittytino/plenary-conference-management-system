@@ -1,4 +1,5 @@
 import { createApp } from "@shared/app";
+import { builtin } from "@shared/plugins/index";
 import { root } from "./root";
 import { demoData } from "@shared/seed";
 import { MemoryStore } from "@shared/store";
@@ -31,7 +32,7 @@ async function kv<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRe
 
 const fresh = (): Data => Object.fromEntries(Object.entries(demoData()).map(([c, rows]) => [c, Object.fromEntries(rows.map((r) => [r.id, r]))]));
 const store = new MemoryStore({}, (data) => kv("readwrite", (s) => s.put(data, KEY)));
-const app = createApp({ store, mode: "demo" });
+const app = createApp({ store, mode: "demo", plugins: builtin });
 let token = localStorage.getItem("plenary-demo-token");
 
 async function call(method: string, path: string, body: unknown) {

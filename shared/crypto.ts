@@ -34,3 +34,15 @@ export async function verifyPassword(password: string, stored: string) {
   if (!iterations || !salt || !hash) return false;
   return safeEqual(hex(await derive(password, unhex(salt), Number(iterations))), hash);
 }
+
+/* Keys of outside services are stored encrypted, so a copy of the database alone does not reveal them. */
+const aes = async (secret: string) => crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", enc.encode(`plenary-integrations:${secret}`)), "AES-GCM", false, ["encrypt", "decrypt"]);
+/** `label` is bound to the result, so an encrypted value cannot be moved to another place. */
+export async function seal(text: string, secret: string, label: string) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  return `v1$${hex(iv)}$${hex(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(label) }, await aes(secret), enc.encode(text)))}`;
+}
+export async function unseal(sealed: string, secret: string, label: string) {
+  const [, iv, data] = sealed.split("$");
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unhex(iv!), additionalData: enc.encode(label) }, await aes(secret), unhex(data!)));
+}

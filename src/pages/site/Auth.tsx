@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Form, type Field } from "@/components/ui";
+import { useCaptcha } from "@/components/Captcha";
 import { Logo } from "@/components/SiteLayout";
 import { api, isDemo, useBoot } from "@/lib/api";
 import { usePageTitle } from "@/lib/util";
@@ -56,12 +57,12 @@ export function Login() {
 }
 export function Signup() {
   const { settings: s, me } = useBoot();
-  const enter = useEnter(), next = useNext(), { search } = useLocation();
+  const enter = useEnter(), next = useNext(), { search } = useLocation(), captcha = useCaptcha();
   usePageTitle("Create an account", s.name);
   if (me) return <Navigate to={next} replace />;
   return (
     <Frame title="Create an account" aside={<p className="max-w-xs text-3xl font-bold leading-tight">One account to register, submit papers and plan your days.</p>}>
-      <Form fields={[f.name, f.email, f.affiliation, f.fresh]} submit="Create account" onSubmit={(v) => enter("/auth/signup", v)} />
+      <Form fields={[f.name, f.email, f.affiliation, f.fresh]} submit="Create account" onSubmit={(v) => captcha.send((x) => enter("/auth/signup", { ...v, ...x }))}>{captcha.box}</Form>
       <p className="mt-7 text-muted">Already have an account? <Link className="font-bold text-ink underline underline-offset-4" to={`/login${search}`}>Sign in</Link></p>
     </Frame>
   );
@@ -69,11 +70,12 @@ export function Signup() {
 export function Forgot() {
   const { settings: s, emailEnabled } = useBoot();
   const [sent, setSent] = useState(false);
+  const captcha = useCaptcha();
   usePageTitle("Reset your password", s.name);
   return (
     <Frame title="Reset your password">
       {sent ? <p role="status" className="text-lg">If an account has that email, a reset link is on its way. It works for 2 hours.</p>
-        : emailEnabled ? <Form fields={[f.email]} submit="Email me a link" onSubmit={async (v) => { await api("POST", "/auth/forgot", v); setSent(true); }} />
+        : emailEnabled ? <Form fields={[f.email]} submit="Email me a link" onSubmit={async (v) => { await captcha.send((x) => api("POST", "/auth/forgot", { ...v, ...x })); setSent(true); }}>{captcha.box}</Form>
         : <p className="text-lg">This site does not send password emails. <Link to="/contact" className="font-bold underline underline-offset-4">Ask the organizers</Link> for a reset link.</p>}
     </Frame>
   );

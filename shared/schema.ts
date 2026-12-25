@@ -378,7 +378,10 @@ export interface Bootstrap {
   me: PublicUser | null;
   needsSetup: boolean;
   emailEnabled: boolean;
-  payments: { id: string; label: string }[];
+  payments: { id: string; label: string; currencies?: string[] }[];
+  /** The spam check on public forms. */
+  captcha: { script: string; global: string; siteKey: string } | null;
+  analytics: { id: string; src?: string; attributes?: Record<string, string>; endpoint?: string; key?: string }[];
   papers: PublicPaper[];
   /** Present when the public schedule is hidden from this viewer. */
   scheduleHidden: boolean;
