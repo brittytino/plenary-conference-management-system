@@ -2,6 +2,7 @@ import type { Session } from "@shared/schema";
 import { CalendarPlus, Printer, Star } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Questions } from "@/components/Questions";
 import { PageHead } from "@/components/SiteLayout";
 import { Button, Empty, IconButton, Modal, Paragraphs, Pill, Tabs } from "@/components/ui";
 import { useAct, useBoot, useWorkspace } from "@/lib/api";
@@ -80,7 +81,7 @@ export function SessionList({ list, showDay }: { list: Session[]; showDay?: bool
   );
 }
 function Details({ x, onClose }: { x: Session; onClose: () => void }) {
-  const { settings: s, content: c, me } = useBoot();
+  const { settings: s, content: c, me, papers } = useBoot();
   const { data: work } = useWorkspace();
   const { run, busy } = useAct();
   const mine = work?.feedback.find((f) => f.sessionId === x.id);
@@ -93,7 +94,9 @@ function Details({ x, onClose }: { x: Session; onClose: () => void }) {
       <div className="mb-4 flex gap-2"><Pill>{x.type}</Pill>{x.track && <Pill>{x.track}</Pill>}</div>
       <Paragraphs text={x.description || "Details will follow."} />
       <ul className="mt-5 space-y-2">{c.speakers.filter((p) => x.speakerIds.includes(p.id)).map((p) => <li key={p.id} className="rounded-2xl bg-raised p-4"><p className="font-bold">{p.name}</p><p className="text-sm text-muted">{[p.role, p.org].filter(Boolean).join(", ")}</p></li>)}</ul>
+      {papers.some((p) => x.paperIds?.includes(p.id)) && <><h3 className="mt-5 text-lg font-bold">Papers</h3><ul className="mt-2 space-y-2">{papers.filter((p) => x.paperIds?.includes(p.id)).map((p) => <li key={p.id} className="rounded-2xl bg-raised p-4"><p className="font-bold">{p.title}</p><p className="text-sm text-muted">{p.authors.map((a) => a.name).join(", ")}</p></li>)}</ul></>}
       <Button kind="soft" small className="mt-5" onClick={() => saveIcs([x], s)}><CalendarPlus size={16} aria-hidden />Add to calendar</Button>
+      {me && x.type !== "Break" && x.type !== "Social" && <Questions id={x.id} />}
       {started && me && (
         <form className="mt-6 border-t border-line pt-6" onSubmit={async (e) => { e.preventDefault(); if (await run("POST", `/feedback/${x.id}`, { rating, comment }, "Thanks for your feedback")) onClose(); }}>
           <fieldset><legend className="font-bold">How was this session?</legend><div className="mt-2 flex">{[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" aria-label={`${n} out of 5`} aria-pressed={rating === n} onClick={() => setRating(n)} className="p-2"><Star aria-hidden className={n <= rating ? "fill-a2 text-a2" : "text-muted"} /></button>)}</div></fieldset>

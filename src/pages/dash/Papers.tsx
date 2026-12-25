@@ -1,4 +1,5 @@
 import { PAPER_TYPES, type Assignment, type Review, type Submission } from "@shared/schema";
+import { can } from "@shared/roles";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, Plus, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
@@ -155,7 +156,7 @@ function Paper({ p, onClose }: { p: Submission; onClose: () => void }) {
   const own = p.ownerId === me!.id || p.authors.some((a) => a.email === me!.email);
   const reviews = org.reviews.filter((r) => r.submissionId === p.id);
   const load = (id: string) => org.submissions.filter((x) => x.status === "under_review" && x.reviewerIds.includes(id)).length;
-  const pool = org.users.filter((u) => u.role !== "member" && u.id !== p.ownerId && !p.authors.some((a) => a.email === u.email)).sort((a, b) => Number(b.expertise.includes(p.topic)) - Number(a.expertise.includes(p.topic)) || load(a.id) - load(b.id));
+  const pool = org.users.filter((u) => can(u.role, "review") && u.id !== p.ownerId && !p.authors.some((a) => a.email === u.email)).sort((a, b) => Number(b.expertise.includes(p.topic)) - Number(a.expertise.includes(p.topic)) || load(a.id) - load(b.id));
   const decide = async (decision: string, done: string) => { if (await run("POST", `/submissions/${p.id}/decision`, { decision, note }, done)) onClose(); };
   return (
     <Modal open wide onClose={onClose} title={p.title}>
@@ -163,12 +164,12 @@ function Paper({ p, onClose }: { p: Submission; onClose: () => void }) {
       <p className="mb-3 font-semibold">{p.authors.map((a) => [a.name, a.affiliation].filter(Boolean).join(", ")).join("; ")}</p>
       <Paragraphs text={p.abstract} />
       <div className="mt-4 flex flex-wrap gap-2">{p.fileId && <FileButton id={p.fileId} name={p.fileName} />}{p.cameraReadyId && <FileButton id={p.cameraReadyId} name={`Final: ${p.cameraReadyName}`} />}</div>
-      {own ? <p className="mt-6 rounded-3xl bg-wait/10 p-5 font-semibold text-wait">You are an author of this paper, so another organizer must handle its review.</p> : (
+      {own ? <p className="mt-6 rounded-3xl bg-wait/10 p-5 font-semibold text-wait">You are an author of this paper, so another organizer or chair must handle its review.</p> : (
         <>
           {(p.status === "submitted" || p.status === "under_review") && (
             <section className="mt-8"><h3 className="text-xl font-bold">Reviewers</h3>
               {pool.length ? <><ul className="my-3 max-h-60 space-y-1 overflow-y-auto">{pool.map((u) => { const done = reviews.some((r) => r.reviewerId === u.id); return <li key={u.id}><label className="flex cursor-pointer items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-raised"><input type="checkbox" className="h-5 w-5 accent-[rgb(var(--a2))]" disabled={done} checked={picked.includes(u.id)} onChange={(e) => setPicked((l) => (e.target.checked ? [...l, u.id] : l.filter((x) => x !== u.id)))} /><span className="flex-1"><b>{u.name}</b><span className="block text-sm text-muted">{load(u.id)} in review{done && ", review sent"}</span></span>{u.expertise.includes(p.topic) && <Pill tone="good">Knows this topic</Pill>}</label></li>; })}</ul>
-                <Button small busy={busy} disabled={[...picked].sort().join() === [...p.reviewerIds].sort().join()} onClick={() => void run("POST", `/submissions/${p.id}/assign`, { reviewerIds: picked }, "Reviewers saved")}>Save reviewers</Button></> : <p className="mt-2 text-muted">Give someone the reviewer role in People first.</p>}
+                <Button small busy={busy} disabled={[...picked].sort().join() === [...p.reviewerIds].sort().join()} onClick={() => void run("POST", `/submissions/${p.id}/assign`, { reviewerIds: picked }, "Reviewers saved")}>Save reviewers</Button></> : <p className="mt-2 text-muted">No reviewers yet. An administrator can add them in People.</p>}
             </section>
           )}
           {reviews.length > 0 && <section className="mt-8 space-y-3"><h3 className="text-xl font-bold">Reviews, average {average(reviews).toFixed(1)} / 5</h3>{reviews.map((r) => <ReviewCard key={r.id} r={r} who={org.users.find((u) => u.id === r.reviewerId)?.name ?? "Former reviewer"} />)}</section>}

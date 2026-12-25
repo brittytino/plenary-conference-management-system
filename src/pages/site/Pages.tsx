@@ -3,8 +3,10 @@ import { useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { PageHead } from "@/components/SiteLayout";
-import { Avatar, Empty, Form, LinkButton, Paragraphs, Pill } from "@/components/ui";
+import { Avatar, Button, Empty, Form, LinkButton, Paragraphs, Pill } from "@/components/ui";
 import { api, useBoot } from "@/lib/api";
+import { openFile } from "@/lib/util";
+import { toast } from "sonner";
 import { canSubmit, daysUntil, fmtDay, fmtStamp, usePageTitle } from "@/lib/util";
 import { Sponsors } from "./Home";
 import { Cta, SpeakerCard } from "./shared";
@@ -75,14 +77,15 @@ export function Committee() {
   );
 }
 export function Venue() {
-  const { settings: s } = useBoot();
+  const { settings: s, content: c } = useBoot();
   usePageTitle("Venue", s.name);
   return (
     <>
       <PageHead title={s.venueName || "Venue"}>{s.venueAddress}</PageHead>
       {s.mapUrl && <div className="wrap -mt-2 mb-12"><LinkButton to={s.mapUrl}>Open the map</LinkButton></div>}
       <div className="wrap grid gap-5 lg:grid-cols-3">{[["The venue", s.venueInfo], ["Getting here", s.travelInfo], ["Visas and invitation letters", s.visaInfo]].filter(([, t]) => t).map(([h, t]) => <section key={h} className="card p-7"><h2 className="mb-3 text-2xl font-bold">{h}</h2><Paragraphs text={t!} /></section>)}</div>
-      <Cta title="Need an invitation letter?" to="/contact" label="Contact us" />
+      {c.stays.length > 0 && <section className="wrap mt-16"><h2 className="h-sec mb-8">Where to stay</h2><ul className="grid gap-5 md:grid-cols-2">{c.stays.map((x) => <li key={x.id} className="card p-7"><h3 className="text-2xl font-bold">{x.name}</h3><p className="mt-1 font-semibold">{[x.price, x.distance].filter(Boolean).join(" · ")}</p><p className="mt-3 text-muted">{x.description}</p>{x.url && <a href={x.url} target="_blank" rel="noreferrer" className="mt-4 inline-block font-bold underline underline-offset-4">Book a room</a>}</li>)}</ul></section>}
+      <Cta title="Need an invitation letter for a visa?" to="/dashboard/letter" label="Get your letter" />
     </>
   );
 }
@@ -119,18 +122,42 @@ export function Verify() {
   const { code } = useParams();
   const nav = useNavigate();
   usePageTitle("Verify a certificate", s.name);
-  const q = useQuery({ queryKey: ["verify", code], enabled: Boolean(code), queryFn: () => api<{ valid: boolean; name?: string; affiliation?: string; attended?: boolean }>("GET", `/verify/${encodeURIComponent(code!)}`) });
+  const q = useQuery({ queryKey: ["verify", code], enabled: Boolean(code), queryFn: () => api<{ valid: boolean; name?: string; affiliation?: string; attended?: boolean; papers?: string[] }>("GET", `/verify/${encodeURIComponent(code!)}`) });
   const ok = q.data?.valid && q.data.attended;
   return (
     <>
       <PageHead title="Verify a certificate">Enter the code printed on a certificate of attendance.</PageHead>
       <div className="wrap grid gap-5 lg:grid-cols-2">
         <div className="card p-7"><Form fields={[{ key: "code", label: "Certificate code", required: true, placeholder: "ABCD-EFGH-JKLM" }]} initial={{ code: code ?? "" }} submit="Check" onSubmit={async (v) => nav(`/verify/${encodeURIComponent(String(v.code).trim().replace(/[^\w-]/g, ""))}`)} /></div>
-        {q.data && <div className="card p-7" role="status">{ok ? <><Pill tone="good" icon={BadgeCheck}>Genuine</Pill><p className="mt-4 text-3xl font-bold">{q.data.name}</p><p className="mt-1 text-muted">{q.data.affiliation && `${q.data.affiliation}. `}Attended {s.name}.</p></> : <><Pill tone="bad" icon={SearchX}>Not found</Pill><p className="mt-4 text-lg font-bold">{q.data.valid ? "This person is registered but has not attended yet." : "No certificate has this code."}</p></>}</div>}
+        {q.data && <div className="card p-7" role="status">{ok ? <><Pill tone="good" icon={BadgeCheck}>Genuine</Pill><p className="mt-4 text-3xl font-bold">{q.data.name}</p><p className="mt-1 text-muted">{q.data.affiliation && `${q.data.affiliation}. `}Attended {s.name}.</p>{q.data.papers?.map((t) => <p key={t} className="mt-2 font-semibold">Accepted paper: {t}</p>)}</> : <><Pill tone="bad" icon={SearchX}>Not found</Pill><p className="mt-4 text-lg font-bold">{q.data.valid ? "This person is registered but has not attended yet." : "No certificate has this code."}</p></>}</div>}
         {q.error && <p role="alert" className="card p-7 font-semibold text-bad">{q.error.message}</p>}
       </div>
     </>
   );
+}
+export function Papers() {
+  const { settings: s, papers } = useBoot();
+  const [q, setQ] = useState("");
+  const [topic, setTopic] = useState("");
+  usePageTitle("Accepted papers", s.name);
+  const list = papers.filter((p) => (!topic || p.topic === topic) && `${p.title} ${p.abstract} ${p.keywords.join(" ")} ${p.authors.map((a) => a.name).join(" ")}`.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <>
+      <PageHead title="Accepted papers" />
+      <div className="wrap">
+        {papers.length > 0 && <div className="-mt-4 mb-6 flex flex-wrap gap-2"><input type="search" aria-label="Search papers" placeholder="Title, author or keyword" value={q} onChange={(e) => setQ(e.target.value)} className="field max-w-xs" /><select aria-label="Topic" value={topic} onChange={(e) => setTopic(e.target.value)} className="field w-auto max-w-full"><option value="">All topics</option>{[...new Set(papers.map((p) => p.topic))].map((t) => <option key={t}>{t}</option>)}</select></div>}
+        <ul className="space-y-4">{list.map((p) => <li key={p.id} className="card p-7"><p className="text-sm font-semibold text-muted">{p.type}, {p.topic}</p><h2 className="mt-1 text-2xl font-bold">{p.title}</h2><p className="mt-1">{p.authors.map((a) => [a.name, a.affiliation].filter(Boolean).join(", ")).join("; ")}</p><details className="mt-3"><summary className="cursor-pointer font-bold">Abstract</summary><Paragraphs text={p.abstract} className="mt-2 text-muted" /></details>{p.fileId && <Button kind="soft" small className="mt-4" onClick={() => openFile(p.fileId!).catch((e: Error) => toast.error(e.message))}><Download size={16} aria-hidden />PDF</Button>}</li>)}</ul>
+        {!list.length && <Empty title={papers.length ? "No papers match" : "Accepted papers will appear here"} />}
+      </div>
+    </>
+  );
+}
+export function CustomPage() {
+  const { settings: s, content } = useBoot();
+  const { slug } = useParams();
+  const page = content.pages.find((p) => p.slug === slug);
+  usePageTitle(page?.title ?? "Page not found", s.name);
+  return page ? <><PageHead title={page.title} /><div className="wrap"><Paragraphs text={page.body} className="text-lg" /></div></> : <NotFound />;
 }
 export function NotFound() {
   const { settings: s } = useBoot();

@@ -15,8 +15,9 @@ export function fmtRange(a: string, b: string) {
   if (a.slice(0, 7) === b.slice(0, 7)) return `${fmtDay(a, { day: "numeric" })}–${fmtDay(b)}`;
   return `${fmtDay(a, { day: "numeric", month: "long" })} – ${fmtDay(b)}`;
 }
-export const fmtMoney = (n: number, currency: string) =>
-  n === 0 ? "Free" : new Intl.NumberFormat("en", { style: "currency", currency, maximumFractionDigits: Number.isInteger(n) ? 0 : 2 }).format(n);
+/** Rupees use Indian digit grouping: ₹1,25,000. */
+export const fmtMoney = (n: number, currency: string, free = true) =>
+  n === 0 && free ? "Free" : new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en", { style: "currency", currency, ...(Number.isInteger(n) && free ? { maximumFractionDigits: 0 } : {}) }).format(n);
 export const todayIn = (tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, dateStyle: "short" }).format(new Date());
 export const daysUntil = (day: string, tz: string) => Math.round((utc(day).getTime() - utc(todayIn(tz)).getTime()) / 864e5);
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;

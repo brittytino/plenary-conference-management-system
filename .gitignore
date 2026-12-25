@@ -29,3 +29,6 @@ dist-ssr
 !.env.example
 .data
 .vercel
+server.cjs
+backups/*
+!backups/.gitkeep

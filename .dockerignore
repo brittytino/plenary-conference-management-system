@@ -1,0 +1,11 @@
+node_modules
+dist
+server.cjs
+.git
+.github
+.env
+.env.*
+.data
+backups
+docs
+tests/results

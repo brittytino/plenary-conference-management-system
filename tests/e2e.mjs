@@ -1,7 +1,8 @@
 /*
  * Browser test of the main flows against the production build.
  *   npm run build && npm run test:e2e
- * Demo mode always runs. Live mode runs on an EMPTY database when E2E_DATABASE_URL is set.
+ * Demo mode always runs. Live mode runs on an EMPTY database when E2E_DATABASE_URL is set,
+ * or against a running, empty site with E2E_BASE_URL and E2E_SETUP_TOKEN (for example Docker).
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -53,7 +54,7 @@ async function demo() {
   const errors = [];
   const u = await person(await serve(4311, {}), errors);
   await u.go("/login");
-  await u.page.getByRole("button", { name: /^Organizer/ }).click();
+  await u.page.getByRole("button", { name: /^Administrator/ }).click();
   await u.see("Confirmed income");
   // Accept a paper that is in review, then add a session and find it on the public site.
   await u.go("/dashboard/papers");
@@ -88,17 +89,18 @@ async function demo() {
 }
 
 async function live() {
-  const url = process.env.E2E_DATABASE_URL;
-  if (!url) return console.log("--  live mode skipped: set E2E_DATABASE_URL to an empty database");
+  const url = process.env.E2E_DATABASE_URL, running = process.env.E2E_BASE_URL;
+  if (!url && !running) return console.log("--  live mode skipped: set E2E_DATABASE_URL to an empty database");
   const errors = [];
-  const base = await serve(4312, { DATABASE_URL: url, SETUP_TOKEN: "e2e-token" });
+  const setupToken = process.env.E2E_SETUP_TOKEN ?? "e2e-token";
+  const base = running ?? (await serve(4312, { DATABASE_URL: url, SETUP_TOKEN: setupToken }));
   const chair = await person(base, errors);
   await chair.go("/");
   await chair.see("Set up your conference");
   await chair.fill("Name", "Chair Person");
   await chair.fill("Email", "chair@example.org");
   await chair.fill("Password", "a long password");
-  await chair.fill("Setup token", "e2e-token");
+  await chair.fill("Setup token", setupToken);
   await chair.page.getByLabel(/^Add sample/).check();
   await chair.click("Create site");
   await chair.page.waitForURL("**/dashboard/settings");
@@ -111,8 +113,12 @@ async function live() {
   await Promise.all([author.signup("Ada Author", "ada@example.org"), reviewer.signup("Rui Reviewer", "rui@example.org")]);
 
   // Paid registration: the person waits, the organizer confirms, the QR code appears.
-  await author.register("Standard");
+  await author.register("Delegate, India");
   await author.see("Your QR code will appear here");
+  await author.see("Scan with any UPI app");
+  await author.fill(/transaction reference/, "UTR 998877");
+  await author.click("Send reference");
+  await author.see("UTR 998877");
   await author.go("/dashboard/submissions/new");
   await author.fill("Title", "An end-to-end paper");
   await author.fill("Abstract", "This abstract is long enough to pass the minimum length for a submission.");
@@ -148,18 +154,50 @@ async function live() {
   await author.page.locator('input[type="file"]').setInputFiles(PDF);
   await author.see("Final: paper.pdf");
 
+  // Tax invoice and visa letter.
+  await author.go("/dashboard/invoice");
+  await author.see("CGST at 9%");
+  await author.go("/dashboard/letter");
+  await author.fill("Passport number", "P1234567");
+  await author.see("passport number P1234567");
+
+  // An invited volunteer chooses a password and sees only check-in.
+  await chair.go("/dashboard/people");
+  await chair.click("Invite someone");
+  const box = chair.page.getByRole("dialog");
+  await box.getByLabel("Name").fill("Val Volunteer");
+  await box.getByLabel("Email").fill("val@example.org");
+  await box.getByLabel("Role").selectOption("volunteer");
+  await chair.click("Create invitation");
+  const link = new URL(await chair.page.getByLabel("Reset link").inputValue());
+  const door = await person(base, errors);
+  await door.go(link.pathname + link.hash);
+  await door.fill("New password", "a long password");
+  await door.click("Save password");
+  await door.see("Your work as volunteer");
+  await door.go("/dashboard/people");
+  await door.page.waitForURL("**/dashboard");
+
   // Check-in, certificate and public verification.
   await author.go("/dashboard/ticket");
   const code = (await author.page.getByText(/^[2-9A-Z]{4}-[2-9A-Z]{4}-[2-9A-Z]{4}$/).first().textContent()).trim();
-  await chair.go("/dashboard/checkin");
-  await chair.fill("Name, email or code", code);
-  await chair.page.keyboard.press("Enter");
-  await chair.see("Undo");
-  await author.go("/dashboard/certificate");
+  await door.go("/dashboard/checkin");
+  await door.fill("Name, email or code", code);
+  await door.page.keyboard.press("Enter");
+  await door.see("Undo");
+  await door.go("/schedule");
+  await door.click("Designing for the days when nothing works");
+  await door.page.getByLabel("Your question").fill("Is this recorded?");
+  await door.click("Ask");
+  await door.see("Is this recorded?");
+  await author.go("/dashboard/certificates");
   await author.see("Certificate of attendance");
   const visitor = await person(base, errors);
+  await visitor.go("/papers");
+  await visitor.see("An end-to-end paper");
   await visitor.go(`/verify/${code}`);
   await visitor.see("Genuine");
+  await visitor.see("Accepted paper: An end-to-end paper");
   await visitor.go("/contact");
   await visitor.fill("Name", "Vi Visitor");
   await visitor.fill("Email", "vi@example.org");

@@ -176,7 +176,7 @@ export const Inputs = ({ fields, values, errors, onChange }: { fields: Field[]; 
 /** Drops blank lines from "one per line" fields before sending. */
 export const clean = (v: Values): Values => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, Array.isArray(x) && x.every((y) => typeof y === "string") ? x.map((y) => (y as string).trim()).filter(Boolean) : x]));
 
-export function Form({ fields, initial = {}, submit, onSubmit, children, footer }: { fields: Field[]; initial?: Values; submit: string; onSubmit: (v: Values) => Promise<unknown>; children?: ReactNode; footer?: ReactNode }) {
+export function Form({ fields, initial = {}, submit, onSubmit, onValues, children, footer }: { fields: Field[]; initial?: Values; submit: string; onValues?: (v: Values) => void; onSubmit: (v: Values) => Promise<unknown>; children?: ReactNode; footer?: ReactNode }) {
   const [values, setValues] = useState<Values>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState("");
@@ -200,7 +200,7 @@ export function Form({ fields, initial = {}, submit, onSubmit, children, footer 
   }
   return (
     <form onSubmit={go} className="space-y-6">
-      <Inputs fields={fields} values={values} errors={errors} onChange={(k, v) => setValues((s) => ({ ...s, [k]: v }))} />
+      <Inputs fields={fields} values={values} errors={errors} onChange={(k, v) => { const next = { ...values, [k]: v }; setValues(next); onValues?.(next); }} />
       {children}
       {problem && <p role="alert" className="rounded-2xl bg-bad/10 px-4 py-3 font-semibold text-bad">{problem}</p>}
       <div className="flex flex-wrap items-center gap-4"><Button type="submit" busy={busy}>{busy ? "Working…" : submit}</Button>{footer}</div>

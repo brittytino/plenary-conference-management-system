@@ -25,11 +25,13 @@ export function DarkToggle({ className }: { className?: string }) {
     }} />
   );
 }
-const links = [["Schedule", "/schedule"], ["Speakers", "/speakers"], ["Call for papers", "/call-for-papers"], ["Venue", "/venue"], ["News", "/news"], ["About", "/about"]] as const;
-const more = [["Committee", "/committee"], ["Contact", "/contact"], ["Verify a certificate", "/verify"]] as const;
+const allLinks = [["Schedule", "/schedule"], ["Speakers", "/speakers"], ["Call for papers", "/call-for-papers"], ["Venue", "/venue"], ["Papers", "/papers"], ["News", "/news"], ["About", "/about"]] as const;
+const fixed = [["Committee", "/committee"], ["Contact", "/contact"], ["Verify a certificate", "/verify"]] as const;
 
 export function SiteLayout() {
-  const { settings: s, me } = useBoot();
+  const { settings: s, me, papers, content } = useBoot();
+  const links = allLinks.filter(([, to]) => to !== "/papers" || papers.length > 0);
+  const more = [...fixed, ...content.pages.map((p) => [p.title, `/p/${p.slug}`] as const)];
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
   useEffect(() => setOpen(false), [pathname]);
@@ -41,7 +43,7 @@ export function SiteLayout() {
         <div className="mx-auto flex max-w-[1240px] items-center gap-3 rounded-full bg-rail py-2 pl-5 pr-2 text-white">
           <Link to="/" className="mr-auto flex min-h-11 items-center gap-3 text-lg font-extrabold tracking-tight"><Logo className="h-7" />{s.name}</Link>
           <nav aria-label="Main" className="hidden lg:block">
-            <ul className="flex">{links.map(([l, to]) => <li key={to}><NavLink to={to} className={({ isActive }) => cn("block rounded-full px-3.5 py-2.5 text-[15px] font-semibold transition", isActive ? "bg-white/20" : "text-white/80 hover:text-white")}>{l}</NavLink></li>)}</ul>
+            <ul className="flex">{links.map(([l, to]) => <li key={to}><NavLink to={to} className={({ isActive }) => cn("block rounded-full px-3 py-2.5 text-[15px] font-semibold transition", isActive ? "bg-white/20" : "text-white/80 hover:text-white")}>{l}</NavLink></li>)}</ul>
           </nav>
           <DarkToggle className="hidden hover:bg-white/15 sm:grid" />
           <Link to={account} className="hidden px-2 py-2.5 text-[15px] font-bold hover:underline sm:block">{me ? "Dashboard" : "Sign in"}</Link>

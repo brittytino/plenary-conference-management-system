@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { LinkButton, Modal, Paragraphs, Pill } from "@/components/ui";
 import { useBoot } from "@/lib/api";
-import { cn, daysUntil, fmtDay, fmtMoney } from "@/lib/util";
+import { saleState } from "@shared/pricing";
+import { cn, daysUntil, fmtDay, fmtMoney, todayIn } from "@/lib/util";
 
 const art = ["#ffc24b,#f0524a", "#ef5da8,#7a4ae0", "#7fd3e0,#4b57c9", "#ffb38a,#d63480", "#b6d96a,#1f8f7a"];
 /** Used until a photo is added: a coil in a gradient, different for each name. */
@@ -41,20 +42,23 @@ export function SpeakerCard({ speaker: s, big }: { speaker: Speaker; big?: boole
 }
 export function TicketCards({ value, onPick }: { value?: string; onPick?: (id: string) => void }) {
   const { settings: s, content } = useBoot();
-  const list = content.tickets.filter((t) => t.active);
+  const list = content.tickets.filter((t) => t.active && saleState(t, todayIn(s.timezone)) !== "ended");
   const closed = !s.registrationOpen || daysUntil(s.endDate, s.timezone) < 0;
   return (
-    <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+    <div className={cn("grid gap-5 md:grid-cols-2 ", list.length % 4 === 0 ? "xl:grid-cols-4" : "lg:grid-cols-3")}>
       {list.map((t) => {
-        const out = t.remaining === 0, on = value === t.id;
+        const sale = saleState(t, todayIn(s.timezone)), on = value === t.id;
+        const word = { open: "", off: "", soon: `On sale from ${t.from && fmtDay(t.from)}`, ended: "No longer on sale", sold_out: "Sold out" }[sale];
         return (
           <div key={t.id} className={cn("flex flex-col rounded-card p-7", t.featured && !onPick ? "accent text-white" : "bg-card", on && "ring-4 ring-a2")}>
             <div className="flex items-start justify-between gap-3"><h3 className="text-xl font-bold">{t.name}</h3>{typeof t.remaining === "number" && t.remaining > 0 && t.remaining <= 25 && <Pill tone="wait">{t.remaining} left</Pill>}</div>
-            <p className="nums mt-2 text-5xl font-extrabold tracking-tight">{fmtMoney(t.price, s.currency)}</p>
+            <p className="nums mt-2 text-[2.6rem] font-extrabold leading-tight tracking-tight">{fmtMoney(t.price, t.currency || s.currency)}</p>
+            {t.price > 0 && s.taxLines.length > 0 && !s.pricesIncludeTax && <p className="text-sm font-semibold">plus tax</p>}
+            {sale === "open" && t.until && <p className="font-bold">Until {fmtDay(t.until)}</p>}
             <p className={cn("mt-2", t.featured && !onPick ? "font-medium text-white" : "text-muted")}>{t.description}</p>
             <ul className="mb-7 mt-5 space-y-2 font-semibold">{t.perks.map((p) => <li key={p} className="flex gap-2.5"><Check size={20} strokeWidth={3} aria-hidden className="mt-0.5 shrink-0" />{p}</li>)}</ul>
             <div className="mt-auto">
-              {out || closed ? <p className="font-bold">{out ? "Sold out" : "Registration is closed"}</p>
+              {word || closed ? <p className="font-bold">{word || "Registration is closed"}</p>
                 : onPick ? <button type="button" aria-pressed={on} onClick={() => onPick(t.id)} className={cn("min-h-12 w-full rounded-full px-6 font-bold", on ? "bg-solid text-onsolid" : "bg-raised hover:bg-line/60")}>{on ? "Selected" : `Choose ${t.name}`}</button>
                 : <Link to={`/register?ticket=${t.id}`} className={cn("flex min-h-12 items-center justify-center rounded-full px-6 font-bold", t.featured ? "bg-white text-[#10131f]" : "bg-solid text-onsolid")}>Choose {t.name}</Link>}
             </div>

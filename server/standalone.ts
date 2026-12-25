@@ -9,7 +9,7 @@ const types: Record<string, string> = {
   ".woff2": "font/woff2", ".ico": "image/x-icon", ".zip": "application/zip", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 };
 
-createServer((req, res) => {
+const server = createServer((req, res) => {
   let path: string;
   try {
     path = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname);
@@ -26,3 +26,11 @@ createServer((req, res) => {
   res.setHeader("Cache-Control", path.startsWith("/assets/") && !file.endsWith("index.html") ? "public, max-age=31536000, immutable" : "no-cache");
   createReadStream(file).on("error", () => res.writeHead(500).end()).pipe(res);
 }).listen(Number(process.env.PORT ?? 3000), () => console.log(`Plenary is running on http://localhost:${process.env.PORT ?? 3000}`));
+
+// Let open requests finish when the container stops.
+for (const signal of ["SIGTERM", "SIGINT"] as const)
+  process.once(signal, () => {
+    server.close(() => process.exit(0));
+    server.closeIdleConnections();
+    setTimeout(() => process.exit(0), 8000).unref();
+  });

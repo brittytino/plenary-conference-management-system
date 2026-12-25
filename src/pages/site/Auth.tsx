@@ -1,4 +1,3 @@
-import type { Role } from "@shared/schema";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -28,10 +27,14 @@ function useEnter() {
   const qc = useQueryClient(), nav = useNavigate(), next = useNext();
   return async (path: string, body: unknown, to = next) => { await api("POST", path, body); await qc.invalidateQueries({ queryKey: ["boot"] }); nav(to, { replace: true }); };
 }
-const roles: { role: string; as: Role | "author"; title: string; text: string }[] = [
-  { role: "organizer", as: "organizer", title: "Organizer", text: "Analytics, papers, registrations, check-in and settings" },
-  { role: "author", as: "author", title: "Author", text: "An accepted paper, its reviews and a ticket" },
-  { role: "reviewer", as: "reviewer", title: "Reviewer", text: "Assigned papers and the review form" },
+const roles: { role: string; title: string; text: string }[] = [
+  { role: "organizer", title: "Administrator", text: "Everything, including roles and settings" },
+  { role: "chair", title: "Programme chair", text: "Reviewers and decisions" },
+  { role: "finance", title: "Finance", text: "Payments, invoices, discounts and reports" },
+  { role: "editor", title: "Editor", text: "Website content and messages" },
+  { role: "volunteer", title: "Volunteer", text: "Check-in at the door" },
+  { role: "author", title: "Author", text: "An accepted paper, its reviews and a ticket" },
+  { role: "reviewer", title: "Reviewer", text: "Assigned papers and the review form" },
 ];
 export function Login() {
   const { settings: s, me } = useBoot();
@@ -42,7 +45,7 @@ export function Login() {
     <Frame title="Sign in" aside={<p className="max-w-xs text-3xl font-bold leading-tight">Your ticket, papers and agenda in one place.</p>}>
       {isDemo() && (
         <section className="mb-8 border-b border-line pb-8"><h2 className="text-lg font-bold">Try the demo</h2><p className="mb-4 text-muted">Pick a role. Changes stay in this browser.</p>
-          <ul className="space-y-2">{roles.map((r) => <li key={r.role}><button type="button" onClick={() => enter(`/auth/demo/${r.role}`, {}).catch((e: Error) => toast.error(e.message))} className="w-full rounded-3xl bg-raised px-5 py-3.5 text-left transition hover:bg-line/60"><span className="block font-bold">{r.title}</span><span className="text-sm text-muted">{r.text}</span></button></li>)}</ul>
+          <ul className="grid gap-2 sm:grid-cols-2">{roles.map((r) => <li key={r.role}><button type="button" onClick={() => enter(`/auth/demo/${r.role}`, {}).catch((e: Error) => toast.error(e.message))} className="h-full w-full rounded-3xl bg-raised px-5 py-3.5 text-left transition hover:bg-line/60"><span className="block font-bold">{r.title}</span><span className="text-sm text-muted">{r.text}</span></button></li>)}</ul>
         </section>
       )}
       <Form fields={[f.email, f.password]} submit="Sign in" onSubmit={(v) => enter("/auth/login", v)} footer={<Link className="font-bold underline underline-offset-4" to="/forgot">Forgot password?</Link>} />
@@ -88,7 +91,7 @@ export function Setup() {
     <main className="mx-auto max-w-xl px-5 py-14">
       <Logo className="h-14" />
       <h1 className="mt-6 text-4xl font-bold">Set up your conference</h1>
-      <p className="mb-8 mt-3 text-lg text-muted">Create the first organizer account. You can add the details of your conference next.</p>
+      <p className="mb-8 mt-3 text-lg text-muted">Create the first administrator account. You can add the details of your conference next.</p>
       <div className="card p-7"><Form initial={{ sample: false }} submit="Create site" onSubmit={(v) => enter("/setup", v, "/dashboard/settings")} fields={[f.name, f.email, f.affiliation, f.fresh, { key: "token", label: "Setup token", type: "password", required: true, autoComplete: "off", hint: "The value of the SETUP_TOKEN environment variable" }, { key: "sample", label: "Add sample speakers, sessions and tickets", type: "check", hint: "Useful for a first look. You can delete them later." }]} /></div>
     </main>
   );

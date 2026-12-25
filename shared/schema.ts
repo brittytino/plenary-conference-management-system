@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Quote } from "./pricing.js";
 
 const text = (max: number) => z.string().trim().max(max);
 const required = (max: number) => z.string().trim().min(1, "This field is required").max(max);
@@ -54,6 +55,17 @@ export const settingsSchema = z
     certificatesEnabled: z.boolean(),
     currency: z.string().regex(/^[A-Z]{3}$/, "Use a three-letter code such as EUR"),
     paymentInstructions: text(2000),
+    legalName: text(200),
+    legalAddress: text(500),
+    taxId: text(60),
+    taxLines: z.array(z.string().trim().max(60).regex(/^.*\S\s+\d{1,2}(\.\d{1,3})?\s*%?$/, "Write each tax as a name and a percentage, such as CGST 9")).max(5),
+    pricesIncludeTax: z.boolean(),
+    invoicePrefix: z.string().trim().max(20).regex(/^[\w\-/]*$/, "Use letters, numbers, - and /"),
+    invoiceNote: text(500),
+    upiId: z.string().trim().max(100).regex(/^$|^[\w.-]+@[\w.-]+$/, "Use the form name@bank"),
+    signatoryName: text(120),
+    signatoryTitle: text(160),
+    papersPublished: z.boolean(),
     website: url,
     linkedin: url,
     theme: z.enum(THEMES),
@@ -85,13 +97,17 @@ export const contentSchemas = {
       room: text(80).default(""),
       track: text(60).default(""),
       speakerIds: z.array(z.string().max(60)).max(20).default([]),
+      paperIds: z.array(z.string().max(60)).max(60).default([]),
       description: text(3000).default(""),
     })
     .refine((s) => s.end > s.start, { path: ["end"], message: "The end time must be after the start time" }),
   tickets: z.object({
     name: required(80),
     description: text(300).default(""),
-    price: z.coerce.number().min(0).max(1_000_000),
+    price: z.coerce.number().min(0).max(10_000_000),
+    currency: z.string().regex(/^$|^[A-Z]{3}$/, "Use a three-letter code such as USD").default(""),
+    from: day.or(z.literal("")).default(""),
+    until: day.or(z.literal("")).default(""),
     perks: z.array(required(120)).max(12).default([]),
     quantity: z.coerce.number().int().min(0).max(1_000_000).default(0),
     paymentUrl: url.default(""),
@@ -115,6 +131,20 @@ export const contentSchemas = {
   }),
   faqs: z.object({ question: required(200), answer: required(2000), order }),
   announcements: z.object({ title: required(160), body: required(5000), pinned: z.boolean().default(false) }),
+  stays: z.object({
+    name: required(120),
+    price: text(120).default(""),
+    distance: text(120).default(""),
+    description: text(1000).default(""),
+    url: url.default(""),
+    order,
+  }),
+  pages: z.object({
+    title: required(120),
+    slug: z.string().trim().toLowerCase().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use small letters, numbers and hyphens").max(60),
+    body: required(30_000),
+    order,
+  }),
   dates: z.object({ label: required(120), date: day, note: text(200).default("") }),
 } as const;
 
@@ -134,7 +164,11 @@ export type Member = C<"committee">;
 export type Faq = C<"faqs">;
 export type Announcement = C<"announcements">;
 export type ImportantDate = C<"dates">;
+export type Stay = C<"stays">;
+export type Page = C<"pages">;
 export interface Content {
+  stays: Stay[];
+  pages: Page[];
   speakers: Speaker[];
   sessions: Session[];
   tickets: Ticket[];
@@ -145,7 +179,7 @@ export interface Content {
   dates: ImportantDate[];
 }
 
-export const ROLES = ["member", "reviewer", "organizer"] as const;
+export const ROLES = ["member", "reviewer", "volunteer", "editor", "finance", "chair", "organizer"] as const;
 export type Role = (typeof ROLES)[number];
 
 export interface User extends Rec {
@@ -163,6 +197,7 @@ export type PublicUser = Omit<User, "passwordHash">;
 const password = z.string().min(10, "Use at least 10 characters").max(200);
 export const signupSchema = z.object({ name: required(120), email, password, affiliation: text(160).default("") });
 export const setupSchema = signupSchema.extend({ token: z.string().max(300), sample: z.boolean().default(false) });
+export const inviteSchema = z.object({ name: required(120), email, affiliation: text(160).default(""), role: z.enum(ROLES) });
 export const loginSchema = z.object({ email, password: z.string().min(1, "Enter your password").max(200) });
 export const forgotSchema = z.object({ email });
 export const resetSchema = z.object({ token: z.string().min(10).max(200), password });
@@ -182,14 +217,42 @@ export const registrationSchema = z.object({
   country: text(80).default(""),
   dietary: text(300).default(""),
   accessibility: text(600).default(""),
+  billingName: text(200).default(""),
+  billingAddress: text(500).default(""),
+  billingTaxId: text(60).default(""),
+  coupon: z.string().trim().toUpperCase().max(40).default(""),
 });
+export const couponSchema = z.object({
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{3,40}$/, "Use 3 to 40 letters, numbers and hyphens"),
+  percent: z.coerce.number().min(1).max(100),
+  limit: z.coerce.number().int().min(0).max(1_000_000).default(0),
+  until: day.or(z.literal("")).default(""),
+  ticketIds: z.array(z.string().max(60)).max(50).default([]),
+  note: text(200).default(""),
+});
+export interface Coupon extends Rec, z.infer<typeof couponSchema> {
+  used?: number;
+}
+export interface Invoice {
+  number: string;
+  date: string;
+  /** Copied when issued, so later changes to the settings do not alter it. */
+  seller: { name: string; address: string; taxId: string; note: string };
+}
 export interface Registration extends Rec, z.infer<typeof registrationSchema> {
   userId: string;
   email: string;
   ticketName: string;
+  /** Total to pay, tax included. */
   price: number;
+  quote: Quote;
   code: string;
   status: "pending" | "confirmed" | "cancelled";
+  /** Bank or UPI reference that the attendee sent us. */
+  reference: string;
+  paidVia: string;
+  refunded: boolean;
+  invoice: Invoice | null;
   checkedInAt: string | null;
 }
 
@@ -256,6 +319,19 @@ export interface Feedback extends Rec {
   rating: number;
   comment: string;
 }
+export interface Question extends Rec {
+  sessionId: string;
+  userId: string;
+  name: string;
+  text: string;
+  votes: string[];
+  answered: boolean;
+}
+export type PublicQuestion = Omit<Question, "userId" | "votes"> & { votes: number; voted: boolean; mine: boolean };
+export interface PublicPaper extends Pick<Submission, "id" | "number" | "title" | "abstract" | "topic" | "type" | "keywords"> {
+  authors: { name: string; affiliation: string }[];
+  fileId: string | null;
+}
 export interface Activity extends Rec {
   actor: string;
   text: string;
@@ -272,6 +348,8 @@ export interface Bootstrap {
   me: PublicUser | null;
   needsSetup: boolean;
   emailEnabled: boolean;
+  payments: { id: string; label: string }[];
+  papers: PublicPaper[];
   /** Present when the public schedule is hidden from this viewer. */
   scheduleHidden: boolean;
 }
@@ -288,7 +366,9 @@ export interface Workspace {
   notifications: Notification[];
   bookmarks: string[];
   feedback: Feedback[];
+  /** Only the parts this role may see are filled in. */
   organizer: null | {
+    coupons: Coupon[];
     users: PublicUser[];
     registrations: Registration[];
     submissions: Submission[];

@@ -26,3 +26,17 @@ jobs:
       - run: npm run test:e2e
         env:
           E2E_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run build
+      - run: npx playwright-core install --with-deps chromium
+      - run: echo "" | ./docker/setup.sh > /dev/null
+      - run: docker compose up -d --build --wait
+      - run: E2E_BASE_URL=http://localhost E2E_SETUP_TOKEN=$(sed -n 's/^SETUP_TOKEN=//p' .env) npm run test:e2e
+      - run: docker compose exec -T backup sh /backup.sh
+      - if: failure()
+        run: docker compose logs

@@ -14,7 +14,7 @@ function lastDays(n: number) {
   return Array.from({ length: n }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (n - 1 - i)); return d; });
 }
 export function Overview() {
-  const { settings: s, content } = useBoot();
+  const { content } = useBoot();
   const org = useWorkspace().data!.organizer!;
   const [tab, setTab] = useState<"papers" | "people" | "activity">("papers");
   const regs = org.registrations.filter((r) => r.status !== "cancelled");
@@ -34,7 +34,7 @@ export function Overview() {
   const confirmed = regs.filter((r) => r.status === "confirmed");
   const here = confirmed.filter((r) => r.checkedInAt).length;
   const fresh = org.messages.filter((m) => m.status === "new").length;
-  const income = confirmed.reduce((n, r) => n + r.price, 0);
+  const income = [...confirmed.reduce((m, r) => (r.price ? m.set(r.quote.currency, (m.get(r.quote.currency) ?? 0) + r.price) : m), new Map<string, number>())];
   return (
     <>
       <Head title="Overview"><LinkButton to="/dashboard/content?add=sessions" className="hidden sm:inline-flex">New session</LinkButton></Head>
@@ -59,7 +59,7 @@ export function Overview() {
             <div className="flex items-start justify-between"><h2 className="text-lg font-bold tracking-normal">New registrations</h2>{(thisWeek > 0 || lastWeek > 0) && <Pill tone={thisWeek >= lastWeek ? "good" : "bad"} icon={thisWeek >= lastWeek ? ArrowUp : ArrowDown}>{Math.abs(thisWeek - lastWeek)}<span className="sr-only">{thisWeek >= lastWeek ? "more" : "fewer"} than the week before</span></Pill>}</div>
             <p className="mb-4 text-sm text-muted">{thisWeek} in the last 7 days, {lastWeek} the week before</p>
             <Bars data={week} caption="New registrations in the last 7 days" unit="new" />
-            <div className="mt-6 flex items-center gap-4 border-t border-line pt-5"><span className="grid h-12 w-12 place-items-center rounded-full bg-tile"><ClipboardList size={20} aria-hidden /></span><p className="font-bold">Confirmed income<span className="block text-sm font-medium text-muted">{plural(confirmed.length, "confirmed place")}</span></p><p className="nums ml-auto text-2xl font-bold">{income ? fmtMoney(income, s.currency) : 0}</p></div>
+            <div className="mt-6 flex items-center gap-4 border-t border-line pt-5"><span className="grid h-12 w-12 place-items-center rounded-full bg-tile"><ClipboardList size={20} aria-hidden /></span><p className="font-bold">Confirmed income<span className="block text-sm font-medium text-muted">{plural(confirmed.length, "confirmed place")}</span></p><p className="nums ml-auto text-right text-xl font-bold">{income.length ? income.map(([c, n]) => <span key={c} className="block">{fmtMoney(n, c)}</span>) : 0}</p></div>
           </section>
           <Tile icon={ScanLine} value={here} label="Checked in" to="/dashboard/checkin"><Meter label="Checked in" value={here} max={confirmed.length} /></Tile>
         </div>

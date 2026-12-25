@@ -52,6 +52,8 @@ export function App() {
             <Route path="committee" element={<Site.Committee />} />
             <Route path="venue" element={<Site.Venue />} />
             <Route path="news" element={<Site.News />} />
+            <Route path="papers" element={<Site.Papers />} />
+            <Route path="p/:slug" element={<Site.CustomPage />} />
             <Route path="contact" element={<Site.Contact />} />
             <Route path="verify/:code?" element={<Site.Verify />} />
             <Route path="login" element={<Auth.Login />} />

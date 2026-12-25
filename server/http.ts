@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createApp, type App } from "../shared/app.js";
-import { resendMailer } from "./email.js";
+import { mailerFromEnv } from "./email.js";
+import { providersFromEnv } from "./payments.js";
 import { connect, postgresStore } from "./postgres.js";
 
 const COOKIE = "plenary_session";
@@ -17,7 +18,9 @@ function getApp(env: NodeJS.ProcessEnv): Promise<App> | null {
       mode: "live",
       setupToken: env.SETUP_TOKEN,
       origin: origin || undefined,
-      sendEmails: env.RESEND_API_KEY && env.EMAIL_FROM ? resendMailer(env.RESEND_API_KEY, env.EMAIL_FROM) : undefined,
+      sendEmails: mailerFromEnv(env),
+      payments: providersFromEnv(env),
+      background: !env.VERCEL,
     });
   })();
   app.catch(() => (app = undefined)); // retry the connection on the next request
@@ -56,8 +59,13 @@ export async function apiHandler(req: IncomingMessage, res: ServerResponse) {
     if (!ready) return send(503, { error: "No database is configured", code: "no_database" });
     const method = req.method ?? "GET";
     const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.pathname === "/api/health") {
+      const ok = (await (await ready).handle({ method: "GET", path: "/verify/health" })).status === 200; // reaches the database
+      return send(ok ? 200 : 503, { ok });
+    }
+    const webhook = /^\/api\/webhooks\//.test(url.pathname) || url.searchParams.get("__path")?.startsWith("webhooks/");
     // Browsers cannot add this header across sites without a CORS preflight, which we never allow.
-    if (method !== "GET" && req.headers["x-plenary"] !== "1") return send(403, { error: "Missing X-Plenary header" });
+    if (method !== "GET" && !webhook && req.headers["x-plenary"] !== "1") return send(403, { error: "Missing X-Plenary header" });
 
     let body: unknown;
     try {

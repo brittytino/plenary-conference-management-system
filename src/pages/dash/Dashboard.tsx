@@ -1,5 +1,5 @@
 import * as RD from "@radix-ui/react-dialog";
-import { Bell, CalendarDays, Expand, FileText, Gauge, Globe, IdCard, LogOut, Mail, Menu, PanelsTopLeft, ScanLine, ScrollText, Search, Settings2, Star, Ticket, UserRound, Users, type LucideIcon } from "lucide-react";
+import { Award, BadgeIndianRupee, Bell, CalendarDays, ContactRound, History, Expand, FileText, Gauge, Globe, IdCard, LogOut, Mail, Menu, PanelsTopLeft, ScanLine, ScrollText, Search, Settings2, Star, Ticket, UserRound, Users, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Spinner } from "@/App";
@@ -12,23 +12,30 @@ import { Overview } from "./Overview";
 import * as Papers from "./Papers";
 import * as Org from "./Organize";
 import { ContentPage } from "./Content";
+import { Badges, Certificates, InvoicePage, LetterPage } from "./Documents";
+import { ActivityPage, Reports } from "./Reports";
+import { can, isStaff, type Cap } from "@shared/roles";
 
-interface Item { to: string; label: string; icon: LucideIcon; end?: boolean }
+interface Item { cap?: Cap; to: string; label: string; icon: LucideIcon; end?: boolean }
 const organize: Item[] = [
   { to: "/dashboard", label: "Overview", icon: Gauge, end: true },
-  { to: "/dashboard/papers", label: "Papers", icon: FileText },
-  { to: "/dashboard/registrations", label: "Registrations", icon: IdCard },
-  { to: "/dashboard/checkin", label: "Check-in", icon: ScanLine },
-  { to: "/dashboard/people", label: "People", icon: Users },
-  { to: "/dashboard/content", label: "Website content", icon: PanelsTopLeft },
-  { to: "/dashboard/messages", label: "Messages", icon: Mail },
-  { to: "/dashboard/settings", label: "Settings", icon: Settings2 },
+  { to: "/dashboard/papers", label: "Papers", icon: FileText, cap: "papers" },
+  { to: "/dashboard/registrations", label: "Registrations", icon: IdCard, cap: "registrations" },
+  { to: "/dashboard/reports", label: "Money and reports", icon: BadgeIndianRupee, cap: "registrations" },
+  { to: "/dashboard/badges", label: "Badges", icon: ContactRound, cap: "registrations" },
+  { to: "/dashboard/checkin", label: "Check-in", icon: ScanLine, cap: "checkin" },
+  { to: "/dashboard/people", label: "People", icon: Users, cap: "admin" },
+  { to: "/dashboard/content", label: "Website content", icon: PanelsTopLeft, cap: "content" },
+  { to: "/dashboard/messages", label: "Messages", icon: Mail, cap: "messages" },
+  { to: "/dashboard/settings", label: "Settings", icon: Settings2, cap: "admin" },
+  { to: "/dashboard/activity", label: "Activity log", icon: History, cap: "admin" },
 ];
 const reviews: Item = { to: "/dashboard/reviews", label: "My reviews", icon: Star };
 const mine: Item[] = [
   { to: "/dashboard/ticket", label: "My ticket", icon: Ticket },
   { to: "/dashboard/agenda", label: "My agenda", icon: CalendarDays },
   { to: "/dashboard/submissions", label: "My submissions", icon: ScrollText },
+  { to: "/dashboard/certificates", label: "Certificates", icon: Award },
 ];
 
 function Rail({ items, wide, onNavigate }: { items: Item[][]; wide: boolean; onNavigate?: () => void }) {
@@ -47,14 +54,14 @@ function Rail({ items, wide, onNavigate }: { items: Item[][]; wide: boolean; onN
         {items.map((group, i) => (
           <ul key={i} className={cn("space-y-1 px-4", i && "mt-3 border-t border-white/15 pt-3")}>
             {group.map((it) => (
-              <li key={it.to}><NavLink to={it.to} end={it.end} onClick={onNavigate} aria-label={it.label} {...hint(it.label)} className={({ isActive }) => cn("relative flex h-[46px] items-center gap-4 rounded-full transition", wide ? "px-5" : "justify-center", isActive ? "bg-[#a3a39d] text-[#10131f]" : "text-white/85 hover:bg-white/10")}>
+              <li key={it.to}><NavLink to={it.to} end={it.end} onClick={onNavigate} aria-label={it.label} {...hint(it.label)} className={({ isActive }) => cn("relative flex h-[42px] items-center gap-4 [@media(max-height:1099px)]:h-[38px] rounded-full transition", wide ? "px-5" : "justify-center", isActive ? "bg-[#a3a39d] text-[#10131f]" : "text-white/85 hover:bg-white/10")}>
                 {({ isActive }) => <><it.icon size={20} aria-hidden />{wide ? <span className="font-bold">{it.label}</span> : isActive && <span className="absolute right-2.5 h-1.5 w-1.5 rounded-full bg-[#10131f]" />}</>}
               </NavLink></li>
             ))}
           </ul>
         ))}
       </nav>
-      <img src="/shapes/loops.webp" alt="" className={cn("pointer-events-none mx-auto w-[92px] shrink-0 [@media(max-height:860px)]:hidden", !wide && "relative left-3")} />
+      <img src="/shapes/loops.webp" alt="" className={cn("pointer-events-none mx-auto w-[92px] shrink-0", items.flat().length > 12 ? "[@media(max-height:1099px)]:hidden" : "[@media(max-height:860px)]:hidden", !wide && "relative left-3")} />
       <div className={cn("flex shrink-0 items-center gap-1 py-5", wide ? "px-7" : "flex-col")}>
         <Link to="/dashboard/profile" onClick={onNavigate} aria-label="Profile" {...hint("Profile")} className="rounded-2xl ring-2 ring-white/80"><Avatar name={me!.name} className="h-11 w-11 rounded-2xl" /></Link>
         <IconButton label="Sign out" icon={LogOut} className="hover:bg-white/15" onClick={async () => { if (await run("POST", "/auth/logout", {})) nav("/"); }} />
@@ -71,17 +78,18 @@ export function Head({ title, children }: { title: string; children?: ReactNode 
   const unread = data?.notifications.filter((n) => !n.read).length ?? 0;
   const [search, setSearch] = useState(false);
   usePageTitle(title, s.name);
+  const searchable = (["papers", "registrations"] as const).some((x) => can(me?.role, x));
   useEffect(() => {
-    if (me?.role !== "organizer") return;
+    if (!searchable) return;
     const k = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); setSearch(true); } };
     addEventListener("keydown", k);
     return () => removeEventListener("keydown", k);
-  }, [me?.role]);
+  }, [searchable]);
   return (
     <header className="no-print mb-7 flex flex-wrap items-center gap-x-4 gap-y-3">
       <h1 className="mr-auto text-3xl font-bold sm:text-[2.6rem]">{title}</h1>
       <Link to="/" className="hidden items-center gap-2 rounded-full bg-card px-5 py-3 text-sm font-bold hover:bg-raised xl:flex"><Globe size={17} aria-hidden />{s.name}</Link>
-      {me?.role === "organizer" && <button type="button" onClick={() => setSearch(true)} className="flex min-h-11 items-center gap-2.5 rounded-full px-3 font-semibold text-muted hover:bg-card"><Search size={21} className="text-ink" aria-hidden /><span className="sr-only sm:not-sr-only">Search</span></button>}
+      {searchable && <button type="button" onClick={() => setSearch(true)} className="flex min-h-11 items-center gap-2.5 rounded-full px-3 font-semibold text-muted hover:bg-card"><Search size={21} className="text-ink" aria-hidden /><span className="sr-only sm:not-sr-only">Search</span></button>}
       {children && <div className="order-last flex w-full gap-2 empty:hidden sm:order-none sm:w-auto">{children}</div>}
       <div className="flex">
         <DarkToggle />
@@ -93,6 +101,7 @@ export function Head({ title, children }: { title: string; children?: ReactNode 
   );
 }
 function Finder({ onClose }: { onClose: () => void }) {
+  const { me } = useBoot();
   const org = useWorkspace().data?.organizer;
   const [q, setQ] = useState("");
   const nav = useNavigate();
@@ -100,7 +109,7 @@ function Finder({ onClose }: { onClose: () => void }) {
   const hits = !k || !org ? [] : [
     ...org.submissions.filter((p) => `#${p.number} ${p.title}`.toLowerCase().includes(k)).map((p) => ({ id: p.id, a: p.title, b: `Paper #${p.number}`, to: `/dashboard/papers?open=${p.id}` })),
     ...org.registrations.filter((r) => `${r.badgeName} ${r.email} ${r.code}`.toLowerCase().includes(k)).map((r) => ({ id: r.id, a: r.badgeName, b: `${r.ticketName} registration`, to: `/dashboard/registrations?q=${encodeURIComponent(r.code)}` })),
-    ...org.users.filter((u) => `${u.name} ${u.email}`.toLowerCase().includes(k)).map((u) => ({ id: u.id, a: u.name, b: u.email, to: `/dashboard/people?q=${encodeURIComponent(u.email)}` })),
+    ...org.users.filter((u) => `${u.name} ${u.email}`.toLowerCase().includes(k)).map((u) => ({ id: u.id, a: u.name, b: u.email, to: `/dashboard/people?q=${encodeURIComponent(u.email)}` })).filter(() => can(me?.role, "admin")),
   ].slice(0, 12);
   return (
     <Modal open onClose={onClose} title="Search">
@@ -117,8 +126,9 @@ export default function Dashboard() {
   const [menu, setMenu] = useState(false);
   const { pathname } = useLocation();
   const boss = me!.role === "organizer";
-  const reviewer = me!.role !== "member";
-  const items: Item[][] = boss ? [organize, [...mine, reviews]] : [[{ to: "/dashboard", label: "Overview", icon: Gauge, end: true }, ...mine, ...(reviewer ? [reviews] : []), { to: "/dashboard/profile", label: "Profile", icon: UserRound }]];
+  const has = (cap: Cap) => can(me!.role, cap);
+  const reviewer = has("review");
+  const items: Item[][] = isStaff(me!.role) ? [organize.filter((i) => !i.cap || has(i.cap)), [...mine, ...(reviewer ? [reviews] : [])]] : [[{ to: "/dashboard", label: "Overview", icon: Gauge, end: true }, ...mine, ...(reviewer ? [reviews] : []), { to: "/dashboard/profile", label: "Profile", icon: UserRound }]];
   useEffect(() => setMenu(false), [pathname]);
   return (
     <div className="min-h-screen lg:pl-[104px] print:p-0">
@@ -136,7 +146,9 @@ export default function Dashboard() {
           <Routes>
             <Route index element={boss ? <Overview /> : <Mine.Welcome />} />
             <Route path="ticket" element={<Mine.TicketPage />} />
-            <Route path="certificate" element={<Mine.Certificate />} />
+            <Route path="certificates" element={<Certificates />} />
+            <Route path="invoice/:id?" element={<InvoicePage />} />
+            <Route path="letter" element={<LetterPage />} />
             <Route path="agenda" element={<Mine.Agenda />} />
             <Route path="notifications" element={<Mine.Notifications />} />
             <Route path="profile" element={<Mine.Profile />} />
@@ -144,14 +156,20 @@ export default function Dashboard() {
             <Route path="submissions/new" element={<Papers.SubmissionForm />} />
             <Route path="submissions/:id/edit" element={<Papers.SubmissionForm />} />
             {reviewer && <Route path="reviews" element={<Papers.Reviews />} />}
-            {boss && <>
-              <Route path="papers" element={<Papers.ManagePapers />} />
+            {has("papers") && <Route path="papers" element={<Papers.ManagePapers />} />}
+            {has("registrations") && <>
               <Route path="registrations" element={<Org.Registrations />} />
-              <Route path="checkin" element={<Org.CheckIn />} />
+              <Route path="reports" element={<Reports />} />
+              <Route path="badges" element={<Badges />} />
+              <Route path="tickets" element={<ContentPage only="tickets" />} />
+            </>}
+            {has("checkin") && <Route path="checkin" element={<Org.CheckIn />} />}
+            {has("content") && <Route path="content" element={<ContentPage />} />}
+            {has("messages") && <Route path="messages" element={<Org.Messages />} />}
+            {has("admin") && <>
               <Route path="people" element={<Org.People />} />
-              <Route path="content" element={<ContentPage />} />
-              <Route path="messages" element={<Org.Messages />} />
               <Route path="settings" element={<Org.SettingsPage />} />
+              <Route path="activity" element={<ActivityPage />} />
             </>}
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
