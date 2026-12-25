@@ -2,100 +2,80 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-
-    --radius: 0.5rem;
-
-    --sidebar-background: 0 0% 98%;
-
-    --sidebar-foreground: 240 5.3% 26.1%;
-
-    --sidebar-primary: 240 5.9% 10%;
-
-    --sidebar-primary-foreground: 0 0% 98%;
-
-    --sidebar-accent: 240 4.8% 95.9%;
-
-    --sidebar-accent-foreground: 240 5.9% 10%;
-
-    --sidebar-border: 220 13% 91%;
-
-    --sidebar-ring: 217.2 91.2% 59.8%;
-  }
-
-  .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
-  }
+:root {
+  --canvas: 237 235 230;
+  --card: 247 246 243;
+  --raised: 255 255 255;
+  --ink: 16 19 31;
+  --muted: 97 98 106;
+  --line: 219 216 208;
+  --rail: 16 19 31;
+  --solid: 16 19 31;
+  --onsolid: 255 255 255;
+  --good: 22 112 66;
+  --bad: 186 38 38;
+  --wait: 138 90 0;
+  --a1: 226 84 46;
+  --a2: 214 52 128;
+  --tile: 246 205 200;
+  --s1: #e8603c;
+  --s2: #4b57c9;
+  --s3: #d9a21b;
+  --s4: #c93a8c;
+  color-scheme: light;
 }
+[data-theme="ocean"] { --a1: 0 121 168; --a2: 74 78 214; --tile: 196 224 240; }
+[data-theme="forest"] { --a1: 17 128 92; --a2: 74 120 20; --tile: 203 230 212; }
+[data-theme="violet"] { --a1: 122 70 220; --a2: 196 48 150; --tile: 224 209 246; }
+.dark {
+  --canvas: 16 19 31;
+  --card: 26 31 48;
+  --raised: 38 44 64;
+  --ink: 242 241 238;
+  --muted: 168 171 186;
+  --line: 52 58 80;
+  --rail: 9 11 20;
+  --solid: 242 241 238;
+  --onsolid: 16 19 31;
+  --good: 110 214 158;
+  --bad: 255 140 134;
+  --wait: 240 192 96;
+  --tile: 74 42 52;
+  --s1: #ef6a45;
+  --s2: #6f7cf0;
+  --s3: #c08d0f;
+  --s4: #d4559f;
+  color-scheme: dark;
+}
+.dark[data-theme="ocean"] { --tile: 24 58 84; }
+.dark[data-theme="forest"] { --tile: 24 66 52; }
+.dark[data-theme="violet"] { --tile: 60 42 92; }
 
 @layer base {
-  * {
-    @apply border-border;
-  }
-
-  body {
-    @apply bg-background text-foreground;
-  }
+  html { scroll-behavior: smooth; }
+  body { @apply bg-canvas text-ink font-sans antialiased; }
+  h1, h2, h3 { text-wrap: balance; letter-spacing: -0.025em; }
+  :focus-visible { outline: 2px solid rgb(var(--a2)); outline-offset: 3px; }
+  button:not(:disabled) { cursor: pointer; }
 }
+@layer components {
+  .wrap { @apply mx-auto w-full max-w-[1240px] px-5 sm:px-8; }
+  .card { @apply rounded-card bg-card; }
+  .accent { background: linear-gradient(100deg, rgb(var(--a1)), rgb(var(--a2))); }
+  .field { @apply w-full rounded-2xl border border-line bg-raised px-4 py-2.5 text-[15px] text-ink placeholder:text-muted; }
+  .h-page { @apply text-4xl font-bold sm:text-5xl; }
+  .h-sec { @apply text-3xl font-bold sm:text-4xl; }
+  .nums { font-variant-numeric: tabular-nums; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+.rise { animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff !important; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
+@page { size: A4 landscape; margin: 10mm; }

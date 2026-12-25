@@ -1,0 +1,186 @@
+/*
+ * Browser test of the main flows against the production build.
+ *   npm run build && npm run test:e2e
+ * Demo mode always runs. Live mode runs on an EMPTY database when E2E_DATABASE_URL is set.
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { chromium } from "playwright-core";
+
+const PDF = { name: "paper.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF") };
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ["--no-sandbox"] });
+const servers = [];
+async function serve(port, env) {
+  const p = spawn(process.execPath, ["--import", "tsx", "server/standalone.ts"], { env: { ...process.env, DATABASE_URL: "", POSTGRES_URL: "", ...env, PORT: String(port) }, stdio: ["ignore", "ignore", "inherit"] });
+  servers.push(p);
+  const base = `http://localhost:${port}`;
+  for (let i = 0; i < 100; i++) {
+    if (await fetch(base).then((r) => r.ok, () => false)) return base;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("The server did not start");
+}
+async function person(base, errors) {
+  const ctx = await browser.newContext({ baseURL: base, reducedMotion: "reduce", acceptDownloads: true });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(12_000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  const p = {
+    page,
+    go: (path) => page.goto(path),
+    click: (name, role = "button") => page.getByRole(role, { name, exact: true }).first().click(),
+    fill: (label, v) => page.getByLabel(label).first().fill(v),
+    see: (t) => page.getByText(t).first().waitFor(),
+    signup: async (name, email) => {
+      await p.go("/signup");
+      await p.fill("Name", name);
+      await p.fill("Email", email);
+      await p.fill("Password", "a long password");
+      await p.click("Create account");
+      await page.waitForURL("**/dashboard");
+    },
+    register: async (ticket) => {
+      await p.go("/register");
+      await p.click(`Choose ${ticket}`);
+      await page.getByRole("button", { name: /^Register/ }).last().click();
+      await p.click("Open my ticket", "link");
+    },
+  };
+  return p;
+}
+
+async function demo() {
+  const errors = [];
+  const u = await person(await serve(4311, {}), errors);
+  await u.go("/login");
+  await u.page.getByRole("button", { name: /^Organizer/ }).click();
+  await u.see("Confirmed income");
+  // Accept a paper that is in review, then add a session and find it on the public site.
+  await u.go("/dashboard/papers");
+  await u.page.getByRole("button", { name: /#114/ }).click();
+  await u.click("Accept");
+  await u.see("#114 accepted");
+  await u.go("/dashboard/content?add=sessions");
+  await u.fill("Title", "A brand new session");
+  await u.click("Save");
+  await u.see("A brand new session"); // listed once the save is done
+  await u.go("/schedule");
+  await u.see("A brand new session");
+  // Each demo role sees its own data, and demo changes survive a reload.
+  await u.go("/dashboard");
+  await u.click("Sign out");
+  await u.page.waitForURL((x) => x.pathname === "/");
+  await u.go("/login");
+  await u.page.getByRole("button", { name: /^Reviewer/ }).click();
+  await u.page.waitForURL("**/dashboard");
+  await u.go("/dashboard/reviews");
+  await u.click("Review");
+  await u.see("Author names are hidden");
+  await u.fill("Comments for the authors", "Clear and careful work with a useful result.");
+  await u.click("Send review");
+  await u.see("Edit review");
+  await u.page.reload();
+  await u.see("Edit review");
+  await u.click("Reset the demo");
+  await u.page.waitForURL((x) => x.pathname === "/");
+  assert.deepEqual(errors, []);
+  console.log("ok  demo mode");
+}
+
+async function live() {
+  const url = process.env.E2E_DATABASE_URL;
+  if (!url) return console.log("--  live mode skipped: set E2E_DATABASE_URL to an empty database");
+  const errors = [];
+  const base = await serve(4312, { DATABASE_URL: url, SETUP_TOKEN: "e2e-token" });
+  const chair = await person(base, errors);
+  await chair.go("/");
+  await chair.see("Set up your conference");
+  await chair.fill("Name", "Chair Person");
+  await chair.fill("Email", "chair@example.org");
+  await chair.fill("Password", "a long password");
+  await chair.fill("Setup token", "e2e-token");
+  await chair.page.getByLabel(/^Add sample/).check();
+  await chair.click("Create site");
+  await chair.page.waitForURL("**/dashboard/settings");
+  await chair.fill("Short name", "Testconf");
+  await chair.page.getByLabel("Colours").selectOption("ocean");
+  await chair.click("Save settings");
+  await chair.see("Settings saved");
+
+  const [author, reviewer] = await Promise.all([person(base, errors), person(base, errors)]);
+  await Promise.all([author.signup("Ada Author", "ada@example.org"), reviewer.signup("Rui Reviewer", "rui@example.org")]);
+
+  // Paid registration: the person waits, the organizer confirms, the QR code appears.
+  await author.register("Standard");
+  await author.see("Your QR code will appear here");
+  await author.go("/dashboard/submissions/new");
+  await author.fill("Title", "An end-to-end paper");
+  await author.fill("Abstract", "This abstract is long enough to pass the minimum length for a submission.");
+  await author.page.locator("#pdf").setInputFiles(PDF);
+  await author.click("Submit");
+  await author.see("An end-to-end paper");
+
+  await chair.go("/dashboard/people?q=rui@example.org");
+  await chair.page.getByLabel("Role of Rui Reviewer").selectOption("reviewer");
+  await chair.see("Role updated");
+  await chair.go("/dashboard/registrations");
+  await chair.click("Mark as paid");
+  await chair.see("Ada Author: confirmed");
+  await chair.go("/dashboard/papers");
+  await chair.page.getByRole("button", { name: /An end-to-end paper/ }).click();
+  await chair.page.getByRole("checkbox", { name: /Rui Reviewer/ }).check();
+  await chair.click("Save reviewers");
+  await chair.see("Reviewers saved");
+
+  await reviewer.go("/dashboard/reviews");
+  await reviewer.click("Review");
+  const [file] = await Promise.all([reviewer.page.waitForEvent("download"), reviewer.page.getByRole("button", { name: /submission-101\.pdf/ }).click()]);
+  assert.equal(file.suggestedFilename(), "submission-101.pdf");
+  await reviewer.fill("Comments for the authors", "Clear and careful work with a useful result.");
+  await reviewer.click("Send review");
+  await reviewer.see("Edit review");
+
+  await chair.page.reload();
+  await chair.click("Accept");
+  await chair.see("#101 accepted");
+  await author.go("/dashboard/submissions");
+  await author.see("Clear and careful work");
+  await author.page.locator('input[type="file"]').setInputFiles(PDF);
+  await author.see("Final: paper.pdf");
+
+  // Check-in, certificate and public verification.
+  await author.go("/dashboard/ticket");
+  const code = (await author.page.getByText(/^[2-9A-Z]{4}-[2-9A-Z]{4}-[2-9A-Z]{4}$/).first().textContent()).trim();
+  await chair.go("/dashboard/checkin");
+  await chair.fill("Name, email or code", code);
+  await chair.page.keyboard.press("Enter");
+  await chair.see("Undo");
+  await author.go("/dashboard/certificate");
+  await author.see("Certificate of attendance");
+  const visitor = await person(base, errors);
+  await visitor.go(`/verify/${code}`);
+  await visitor.see("Genuine");
+  await visitor.go("/contact");
+  await visitor.fill("Name", "Vi Visitor");
+  await visitor.fill("Email", "vi@example.org");
+  await visitor.fill("Subject", "Hello there");
+  await visitor.fill("Message", "Is lunch included?");
+  await visitor.click("Send message");
+  await visitor.see("Message sent");
+  await chair.go("/dashboard/messages");
+  await chair.see("Hello there");
+
+  // A change without our header (a cross-site form) is refused, and so is a member acting as organizer.
+  assert.equal((await fetch(`${base}/api/contact`, { method: "POST", body: "{}" })).status, 403);
+  assert.equal((await author.page.request.get("/api/export")).status(), 403);
+  const cookie = (await author.page.context().cookies()).find((c) => c.name === "plenary_session");
+  assert.ok(cookie.httpOnly && cookie.sameSite === "Lax");
+  assert.deepEqual(errors, []);
+  console.log("ok  live mode");
+}
+
+const results = await Promise.allSettled([demo(), live()]);
+await browser.close();
+for (const s of servers) s.kill();
+for (const r of results) if (r.status === "rejected") console.error(r.reason);
+process.exit(results.some((r) => r.status === "rejected") ? 1 : 0);

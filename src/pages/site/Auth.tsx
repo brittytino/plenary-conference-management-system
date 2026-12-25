@@ -1,0 +1,95 @@
+import type { Role } from "@shared/schema";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
+import { Form, type Field } from "@/components/ui";
+import { Logo } from "@/components/SiteLayout";
+import { api, isDemo, useBoot } from "@/lib/api";
+import { usePageTitle } from "@/lib/util";
+
+const f = {
+  name: { key: "name", label: "Name", required: true, autoComplete: "name" },
+  email: { key: "email", label: "Email", type: "email", required: true, autoComplete: "email" },
+  password: { key: "password", label: "Password", type: "password", required: true, autoComplete: "current-password" },
+  fresh: { key: "password", label: "Password", type: "password", required: true, autoComplete: "new-password", hint: "At least 10 characters" },
+  affiliation: { key: "affiliation", label: "Affiliation", autoComplete: "organization" },
+} satisfies Record<string, Field>;
+
+const Frame = ({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) => (
+  <div className="wrap grid items-start gap-5 pt-12 lg:grid-cols-[1fr_1fr]">
+    <div className="card p-7 sm:p-10"><h1 className="mb-7 text-4xl font-bold">{title}</h1>{children}</div>
+    <div className="accent relative hidden min-h-[520px] overflow-hidden rounded-card p-10 text-white lg:block"><img src="/shapes/loops.webp" alt="" className="absolute -bottom-16 -right-16 w-[85%]" />{aside}</div>
+  </div>
+);
+/** Only paths on this site, so a link cannot send people elsewhere after sign-in. */
+const useNext = () => { const n = useSearchParams()[0].get("next") ?? ""; return /^\/(?![/\\])[\w\-./?=&]*$/.test(n) ? n : "/dashboard"; };
+function useEnter() {
+  const qc = useQueryClient(), nav = useNavigate(), next = useNext();
+  return async (path: string, body: unknown, to = next) => { await api("POST", path, body); await qc.invalidateQueries({ queryKey: ["boot"] }); nav(to, { replace: true }); };
+}
+const roles: { role: string; as: Role | "author"; title: string; text: string }[] = [
+  { role: "organizer", as: "organizer", title: "Organizer", text: "Analytics, papers, registrations, check-in and settings" },
+  { role: "author", as: "author", title: "Author", text: "An accepted paper, its reviews and a ticket" },
+  { role: "reviewer", as: "reviewer", title: "Reviewer", text: "Assigned papers and the review form" },
+];
+export function Login() {
+  const { settings: s, me } = useBoot();
+  const enter = useEnter(), next = useNext(), { search } = useLocation();
+  usePageTitle("Sign in", s.name);
+  if (me) return <Navigate to={next} replace />;
+  return (
+    <Frame title="Sign in" aside={<p className="max-w-xs text-3xl font-bold leading-tight">Your ticket, papers and agenda in one place.</p>}>
+      {isDemo() && (
+        <section className="mb-8 border-b border-line pb-8"><h2 className="text-lg font-bold">Try the demo</h2><p className="mb-4 text-muted">Pick a role. Changes stay in this browser.</p>
+          <ul className="space-y-2">{roles.map((r) => <li key={r.role}><button type="button" onClick={() => enter(`/auth/demo/${r.role}`, {}).catch((e: Error) => toast.error(e.message))} className="w-full rounded-3xl bg-raised px-5 py-3.5 text-left transition hover:bg-line/60"><span className="block font-bold">{r.title}</span><span className="text-sm text-muted">{r.text}</span></button></li>)}</ul>
+        </section>
+      )}
+      <Form fields={[f.email, f.password]} submit="Sign in" onSubmit={(v) => enter("/auth/login", v)} footer={<Link className="font-bold underline underline-offset-4" to="/forgot">Forgot password?</Link>} />
+      <p className="mt-7 text-muted">New here? <Link className="font-bold text-ink underline underline-offset-4" to={`/signup${search}`}>Create an account</Link></p>
+    </Frame>
+  );
+}
+export function Signup() {
+  const { settings: s, me } = useBoot();
+  const enter = useEnter(), next = useNext(), { search } = useLocation();
+  usePageTitle("Create an account", s.name);
+  if (me) return <Navigate to={next} replace />;
+  return (
+    <Frame title="Create an account" aside={<p className="max-w-xs text-3xl font-bold leading-tight">One account to register, submit papers and plan your days.</p>}>
+      <Form fields={[f.name, f.email, f.affiliation, f.fresh]} submit="Create account" onSubmit={(v) => enter("/auth/signup", v)} />
+      <p className="mt-7 text-muted">Already have an account? <Link className="font-bold text-ink underline underline-offset-4" to={`/login${search}`}>Sign in</Link></p>
+    </Frame>
+  );
+}
+export function Forgot() {
+  const { settings: s, emailEnabled } = useBoot();
+  const [sent, setSent] = useState(false);
+  usePageTitle("Reset your password", s.name);
+  return (
+    <Frame title="Reset your password">
+      {sent ? <p role="status" className="text-lg">If an account has that email, a reset link is on its way. It works for 2 hours.</p>
+        : emailEnabled ? <Form fields={[f.email]} submit="Email me a link" onSubmit={async (v) => { await api("POST", "/auth/forgot", v); setSent(true); }} />
+        : <p className="text-lg">This site does not send password emails. <Link to="/contact" className="font-bold underline underline-offset-4">Ask the organizers</Link> for a reset link.</p>}
+    </Frame>
+  );
+}
+export function Reset() {
+  const { settings: s } = useBoot();
+  const enter = useEnter(), { hash } = useLocation();
+  const [token] = useState(hash.slice(1));
+  usePageTitle("Choose a new password", s.name);
+  return <Frame title="Choose a new password"><Form fields={[{ ...f.fresh, label: "New password" }]} submit="Save password" onSubmit={(v) => enter("/auth/reset", { ...v, token }, "/dashboard")} /></Frame>;
+}
+export function Setup() {
+  const enter = useEnter();
+  usePageTitle("Set up", "Plenary");
+  return (
+    <main className="mx-auto max-w-xl px-5 py-14">
+      <Logo className="h-14" />
+      <h1 className="mt-6 text-4xl font-bold">Set up your conference</h1>
+      <p className="mb-8 mt-3 text-lg text-muted">Create the first organizer account. You can add the details of your conference next.</p>
+      <div className="card p-7"><Form initial={{ sample: false }} submit="Create site" onSubmit={(v) => enter("/setup", v, "/dashboard/settings")} fields={[f.name, f.email, f.affiliation, f.fresh, { key: "token", label: "Setup token", type: "password", required: true, autoComplete: "off", hint: "The value of the SETUP_TOKEN environment variable" }, { key: "sample", label: "Add sample speakers, sessions and tickets", type: "check", hint: "Useful for a first look. You can delete them later." }]} /></div>
+    </main>
+  );
+}

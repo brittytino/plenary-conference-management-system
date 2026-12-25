@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { resendMailer } from "../server/email.js";
+import { connect, postgresStore } from "../server/postgres.js";
+import { createApp, type Email } from "../shared/app.js";
+import type { Bootstrap, Submission, Workspace } from "../shared/schema.js";
+import { MemoryStore, type Store } from "../shared/store.js";
+
+const PDF = Buffer.from("%PDF-1.4 test").toString("base64");
+const password = "correct horse battery";
+
+const backends: Record<string, () => Promise<Store>> = {
+  memory: async () => new MemoryStore(),
+  // Uses a real server when TEST_DATABASE_URL is set, otherwise embedded Postgres.
+  postgres: async () => postgresStore(await connect(process.env.TEST_DATABASE_URL ?? "pglite:memory")),
+};
+
+for (const [name, open] of Object.entries(backends))
+  describe(name, async () => {
+    const mails: Email[] = [];
+    let clock = new Date("2027-03-01T12:00:00Z");
+    const store = await open();
+    const app = createApp({ store, mode: "live", setupToken: "let-me-in", origin: "https://conf.test", sendEmails: async (m) => void mails.push(...m), now: () => clock });
+    const as = (token?: string | null) => async (method: string, path: string, body?: unknown) =>
+      (await app.handle({ method, path, body, token, ip: "1.1.1.1" })) as { status: number; body: never; setToken?: string | null };
+    const visitor = as();
+    const signup = async (n: string) => {
+      const r = await visitor("POST", "/auth/signup", { name: n, email: `${n}@test.org`, password });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      return as(r.setToken);
+    };
+    const boot = async (who = visitor) => (await who("GET", "/bootstrap")).body as Bootstrap;
+    const work = async (who: typeof visitor) => (await who("GET", "/workspace")).body as Workspace;
+    let chair: typeof visitor, author: typeof visitor, reviewer: typeof visitor, other: typeof visitor;
+    const paper = { title: "A paper", abstract: "x".repeat(60), keywords: [], topic: "Methods and theory", type: "Poster", authors: [{ name: "author", email: "author@test.org", affiliation: "" }] };
+
+    test("setup needs the token and works once", async () => {
+      assert.equal((await boot()).needsSetup, true);
+      const body = { name: "chair", email: "chair@test.org", password, sample: true };
+      assert.equal((await visitor("POST", "/auth/signup", body)).status, 403);
+      assert.equal((await visitor("POST", "/setup", { ...body, token: "wrong" })).status, 403);
+      const ok = await visitor("POST", "/setup", { ...body, token: "let-me-in" });
+      assert.equal(ok.status, 200, JSON.stringify(ok.body));
+      chair = as(ok.setToken);
+      assert.equal((await visitor("POST", "/setup", { ...body, token: "let-me-in" })).status, 409);
+      const b = await boot(chair);
+      assert.equal(b.me?.role, "organizer");
+      assert.ok(!("passwordHash" in b.me!));
+      assert.ok(b.content.sessions.length > 10);
+    });
+
+    test("accounts: unique email, login, logout, role checks", async () => {
+      [author, reviewer, other] = [await signup("author"), await signup("reviewer"), await signup("other")];
+      assert.equal((await visitor("POST", "/auth/signup", { name: "a", email: "AUTHOR@test.org", password })).status, 409);
+      assert.equal((await visitor("POST", "/auth/login", { email: "author@test.org", password: "nope" })).status, 401);
+      const login = await visitor("POST", "/auth/login", { email: "author@test.org", password });
+      assert.equal(login.status, 200);
+      await as(login.setToken)("POST", "/auth/logout");
+      assert.equal((await as(login.setToken)("GET", "/workspace")).status, 401);
+      assert.equal((await author("PUT", "/settings", {})).status, 403);
+      assert.equal((await visitor("GET", "/workspace")).status, 401);
+      assert.equal((await author("GET", "/export")).status, 403);
+      assert.equal((await visitor("POST", "/auth/demo/organizer")).status, 404);
+      assert.equal((await work(author)).organizer, null);
+    });
+
+    test("registration: capacity, payment, check-in, certificate code", async () => {
+      const t = (await chair("POST", "/content/tickets", { name: "One seat", price: 10, quantity: 1 })).body as { id: string };
+      const both = await Promise.all([author, other].map((u) => u("POST", "/registrations", { ticketId: t.id, badgeName: "Someone" })));
+      assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], "only one person gets the last seat");
+      const reg = both.find((r) => r.status === 200)!.body as { id: string; code: string; status: string };
+      assert.equal(reg.status, "pending");
+      assert.equal((await chair("POST", "/checkin", { code: reg.code })).status, 409);
+      assert.equal(((await visitor("GET", `/verify/${reg.code}`)).body as { valid: boolean }).valid, false);
+      await chair("PATCH", `/registrations/${reg.id}`, { status: "confirmed" });
+      assert.equal(((await chair("POST", "/checkin", { code: reg.code.toLowerCase() })).body as { already: boolean }).already, false);
+      assert.equal(((await chair("POST", "/checkin", { code: reg.code })).body as { already: boolean }).already, true);
+      assert.equal(((await visitor("GET", `/verify/${reg.code}`)).body as { attended: boolean }).attended, true);
+      assert.equal((await chair("DELETE", `/content/tickets/${t.id}`)).status, 409);
+      assert.equal((await boot()).content.tickets.find((x) => x.id === t.id)?.remaining, 0);
+    });
+
+    test("submission, blind review and decision", async () => {
+      assert.equal((await author("POST", "/submissions", { ...paper, file: { name: "x.pdf", data: "bm90IGEgcGRm" } })).status, 422);
+      const made = await author("POST", "/submissions", { ...paper, file: { name: "author-name.pdf", data: PDF } });
+      assert.equal(made.status, 200, JSON.stringify(made.body));
+      const { id } = made.body as { id: string };
+      const users = (await work(chair)).organizer!.users;
+      const uid = (n: string) => users.find((u) => u.name === n)!.id;
+      assert.equal((await chair("POST", `/submissions/${id}/assign`, { reviewerIds: [uid("reviewer")] })).status, 409);
+      await chair("PATCH", `/users/${uid("reviewer")}`, { role: "reviewer" });
+      await chair("PATCH", `/users/${uid("author")}`, { role: "reviewer" });
+      assert.equal((await chair("POST", `/submissions/${id}/assign`, { reviewerIds: [uid("author")] })).status, 409, "authors cannot review their own paper");
+      assert.equal((await chair("POST", `/submissions/${id}/assign`, { reviewerIds: [uid("reviewer")] })).status, 200);
+      assert.equal((await author("PATCH", `/submissions/${id}`, paper)).status, 409);
+
+      const [a] = (await work(reviewer)).assignments;
+      assert.equal(a!.authors, null);
+      assert.ok(!a!.fileName.includes("author"));
+      const file = await reviewer("GET", `/files/${a!.fileId}`);
+      assert.equal((file.body as { data: string }).data, PDF);
+      assert.ok(!(file.body as { name: string }).name.includes("author"));
+      assert.equal((await other("GET", `/files/${a!.fileId}`)).status, 404);
+
+      const review = { originality: 4, quality: 4, clarity: 4, relevance: 4, recommendation: "accept", confidence: 3, comments: "Good work, well argued.", confidential: "SECRET" };
+      assert.equal((await other("POST", `/reviews/${id}`, review)).status, 404);
+      assert.equal((await reviewer("POST", `/reviews/${id}`, review)).status, 200);
+      assert.equal((await work(author)).submissions[0]!.reviews.length, 0, "hidden until a decision");
+      assert.equal((await author("POST", `/submissions/${id}/camera-ready`, { name: "f.pdf", data: PDF })).status, 409);
+      await chair("POST", `/submissions/${id}/decision`, { decision: "accepted", note: "Well done" });
+      const seen = JSON.stringify((await work(author)).submissions[0]);
+      assert.ok(seen.includes("Good work") && !seen.includes("SECRET") && !seen.includes("reviewerId"));
+      assert.equal((await author("POST", `/submissions/${id}/camera-ready`, { name: "f.pdf", data: PDF })).status, 200);
+      assert.ok(mails.some((m) => m.to === "author@test.org" && m.subject.startsWith("Decision on paper")));
+    });
+
+    test("an organizer who is an author is kept away from the paper", async () => {
+      const { id } = (await chair("POST", "/submissions", { ...paper, title: "Chair paper", authors: [{ name: "chair", email: "chair@test.org", affiliation: "" }] })).body as { id: string };
+      assert.equal((await chair("POST", `/submissions/${id}/decision`, { decision: "accepted" })).status, 403);
+      await store.tx(async (s) => s.put("submissions", { ...(await s.get<Submission>("submissions", id))!, reviewerIds: ["someone"] } as Submission));
+      assert.deepEqual((await work(chair)).organizer!.submissions.find((p) => p.id === id)!.reviewerIds, []);
+    });
+
+    test("deadline follows the conference time zone", async () => {
+      const before = clock;
+      clock = new Date("2027-05-14T22:30:00Z"); // 23:30 in Lisbon
+      const login = async () => as((await visitor("POST", "/auth/login", { email: "other@test.org", password })).setToken);
+      assert.equal((await (await login())("POST", "/submissions", paper)).status, 200);
+      clock = new Date("2027-05-14T23:30:00Z"); // 00:30 the next day
+      assert.equal((await (await login())("POST", "/submissions", paper)).status, 409);
+      clock = before;
+    });
+
+    test("schedule can be hidden, links are checked", async () => {
+      const { settings } = await boot();
+      assert.equal((await chair("PUT", "/settings", { ...settings, website: "javascript:alert(1)" })).status, 422);
+      assert.equal((await chair("PUT", "/settings", { ...settings, schedulePublished: false })).status, 200);
+      assert.equal((await boot()).content.sessions.length, 0);
+      assert.ok((await boot(chair)).content.sessions.length > 0);
+      await chair("PUT", "/settings", settings);
+    });
+
+    test("export can be imported again", async () => {
+      const file = JSON.parse(JSON.stringify((await chair("GET", "/export")).body)) as { content: { speakers: unknown[] } };
+      assert.equal((await chair("POST", "/import", file)).status, 200);
+      assert.deepEqual(JSON.parse(JSON.stringify((await chair("GET", "/export")).body)), file);
+      const broken = structuredClone(file);
+      broken.content.speakers.push({ id: "x", createdAt: "nope" });
+      assert.equal((await chair("POST", "/import", broken)).status, 422);
+      assert.equal((await boot()).content.speakers.length, file.content.speakers.length, "a bad file changes nothing");
+    });
+
+    test("password reset by email", async () => {
+      mails.length = 0;
+      await visitor("POST", "/auth/forgot", { email: "nobody@test.org" });
+      assert.equal(mails.length, 0);
+      await visitor("POST", "/auth/forgot", { email: "other@test.org" });
+      const token = /reset#(\w+)/.exec(mails[0]!.text)![1];
+      assert.equal((await visitor("POST", "/auth/reset", { token, password: "a brand new one" })).status, 200);
+      assert.equal((await visitor("POST", "/auth/reset", { token, password: "a brand new one" })).status, 400);
+      assert.equal((await other("GET", "/workspace")).status, 401, "old sessions end");
+    });
+
+    test("login attempts are limited", async () => {
+      const codes = [];
+      for (let i = 0; i < 11; i++) codes.push((await visitor("POST", "/auth/login", { email: "x@test.org", password: "x" })).status);
+      assert.equal(codes.at(-1), 429);
+    });
+  });
+
+test("email batches and errors", async () => {
+  const sizes: number[] = [];
+  const send = resendMailer("k", "a@b.c", (async (_u: unknown, o: RequestInit) => {
+    sizes.push(JSON.parse(o.body as string).length);
+    return new Response("{}", { status: sizes.length > 2 ? 500 : 200 });
+  }) as typeof fetch);
+  const mail = { to: "x@y.z", subject: "s", text: "t" };
+  await send(Array(130).fill(mail));
+  assert.deepEqual(sizes, [100, 30]);
+  await assert.rejects(send([mail]));
+});
