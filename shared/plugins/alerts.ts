@@ -35,7 +35,7 @@ export const alertPlugins: AlertPlugin[] = [
     connect: (v, t) => ({ send: (a) => t.request(`https://api.telegram.org/bot${str(v, "token")}/sendMessage`, json({ chat_id: str(v, "chat"), text: line(a), link_preview_options: { is_disabled: true } })) }),
   },
   {
-    id: "webhook", kind: "alert", name: "Webhook", about: "Sends each event as JSON to your own system, or to Zapier, Make or n8n.", help: "https://github.com/brittytino/ICSDT-2025/blob/main/docs/plugins.md#webhook",
+    id: "webhook", kind: "alert", name: "Webhook", about: "Sends each event as JSON to your own system, or to Zapier, Make or n8n.", help: "https://github.com/brittytino/plenary-conference-management-system/blob/main/docs/plugins.md#webhook",
     fields: [
       { key: "url", label: "Address", type: "url", required: true, target: true },
       { key: "secret", label: "Signing secret", type: "password", secret: true, hint: "Lets your system check that a request came from here" },
