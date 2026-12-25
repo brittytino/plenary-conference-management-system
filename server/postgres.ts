@@ -26,12 +26,12 @@ class Records implements Store {
     return (r.rows[0]?.data ?? null) as T | null;
   }
   async list<T extends Rec>(c: string) {
-    return (await this.q("select data from plenary_records where collection = $1", [c])).rows.map((r) => r.data as T);
+    return (await this.q("select data from plenary_records where collection = $1 order by data->>'createdAt', id", [c])).rows.map((r) => r.data as T);
   }
   async find<T extends Rec>(c: string, field: string, value: string) {
     // `field` always comes from our own code; the check keeps it that way.
     if (!/^\w+$/.test(field)) throw new Error("Bad field name");
-    const r = await this.q(`select data from plenary_records where collection = $1 and data->>'${field}' = $2`, [c, value]);
+    const r = await this.q(`select data from plenary_records where collection = $1 and data->>'${field}' = $2 order by data->>'createdAt', id`, [c, value]);
     return r.rows.map((x) => x.data as T);
   }
   put(c: string, r: Rec) {
