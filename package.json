@@ -10,6 +10,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:landing": "vite build --config landing/vite.config.ts && node landing/prerender.mjs && vite build --mode demo --base=/demo/ --outDir landing/dist/demo",
+    "dev:landing": "vite --config landing/vite.config.ts --port 5180",
+    "test:landing": "node tests/landing.mjs",
     "preview": "vite preview",
     "start": "tsx server/standalone.ts",
     "lint": "eslint .",

@@ -1,3 +1,4 @@
+import { root } from "@/lib/root";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -18,7 +19,7 @@ const f = {
 const Frame = ({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) => (
   <div className="wrap grid items-start gap-5 pt-12 lg:grid-cols-[1fr_1fr]">
     <div className="card p-7 sm:p-10"><h1 className="mb-7 text-4xl font-bold">{title}</h1>{children}</div>
-    <div className="accent relative hidden min-h-[520px] overflow-hidden rounded-card p-10 text-white lg:block"><img src="/shapes/loops.webp" alt="" className="absolute -bottom-16 -right-16 w-[85%]" />{aside}</div>
+    <div className="accent relative hidden min-h-[520px] overflow-hidden rounded-card p-10 text-white lg:block"><img src={`${root}/shapes/loops.webp`} alt="" className="absolute -bottom-16 -right-16 w-[85%]" />{aside}</div>
   </div>
 );
 /** Only paths on this site, so a link cannot send people elsewhere after sign-in. */

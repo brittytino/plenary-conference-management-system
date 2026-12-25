@@ -1,3 +1,4 @@
+import { root } from "@/lib/root";
 import { Star } from "lucide-react";
 import { useId, useState } from "react";
 import { cn } from "@/lib/util";
@@ -76,7 +77,7 @@ export function Ring({ data, caption }: { data: { label: string; value: number; 
         })}
       </svg>
       <div className="pointer-events-none absolute inset-0 grid place-items-center text-center">
-        {on === null ? <img src="/shapes/cross.webp" alt="" className="w-[42%]" /> : <span className="font-bold"><span className="block text-2xl nums">{Math.round((data[on]!.value / total) * 100)}%</span><span className="text-xs text-muted">{data[on]!.label}</span></span>}
+        {on === null ? <img src={`${root}/shapes/cross.webp`} alt="" className="w-[42%]" /> : <span className="font-bold"><span className="block text-2xl nums">{Math.round((data[on]!.value / total) * 100)}%</span><span className="text-xs text-muted">{data[on]!.label}</span></span>}
       </div>
     </div>
   );

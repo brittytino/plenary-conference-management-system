@@ -1,3 +1,4 @@
+import { root } from "@/lib/root";
 import * as RD from "@radix-ui/react-dialog";
 import { Menu, Moon, Sun, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
@@ -72,7 +73,7 @@ export function SiteLayout() {
           <ul className="space-y-2.5 font-semibold">
             {more.map(([l, to]) => <li key={to}><Link className="hover:underline" to={to}>{l}</Link></li>)}
             <li><a className="hover:underline" href={`mailto:${s.contactEmail}`}>{s.contactEmail}</a></li>
-            {site.listed > 1 && <li><a className="hover:underline" href="/conferences">All conferences</a></li>}
+            {site.listed > 1 && <li><a className="hover:underline" href={`${root}/conferences`}>All conferences</a></li>}
             {s.website && <li><a className="hover:underline" href={s.website}>Website</a></li>}
             {s.linkedin && <li><a className="hover:underline" href={s.linkedin}>LinkedIn</a></li>}
           </ul>

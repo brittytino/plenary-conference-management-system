@@ -1,3 +1,4 @@
+import { root } from "@/lib/root";
 import type { Settings } from "@shared/schema";
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -13,7 +14,7 @@ const canRender = () => {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
   try { return Boolean(document.createElement("canvas").getContext("webgl2")); } catch { return false; }
 };
-export function Hero3D({ theme }: { theme: Settings["theme"] }) {
+export function Hero3D({ theme, image = `${root}/shapes/hero-${theme}.webp` }: { theme: Settings["theme"]; image?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(true);
   const [live] = useState(canRender);
@@ -22,6 +23,6 @@ export function Hero3D({ theme }: { theme: Settings["theme"] }) {
     o.observe(box.current!);
     return () => o.disconnect();
   }, []);
-  const still = <img src={`/shapes/hero-${theme}.webp`} alt="" className="h-full w-full object-contain" />;
+  const still = <img src={image} alt="" className="h-full w-full object-contain" />;
   return <div ref={box} className="h-full w-full" aria-hidden>{live ? <Guard fallback={still}><Suspense fallback={null}><Scene theme={theme} active={active} /></Suspense></Guard> : still}</div>;
 }

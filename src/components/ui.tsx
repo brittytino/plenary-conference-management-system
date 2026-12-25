@@ -1,3 +1,4 @@
+import { root } from "@/lib/root";
 import type { SubmissionStatus } from "@shared/schema";
 import * as RD from "@radix-ui/react-dialog";
 import { ArrowUpRight, Check, Clock, X, type LucideIcon } from "lucide-react";
@@ -22,7 +23,7 @@ export function Button({ kind = "solid", small, busy, className, ...p }: ButtonH
 }
 export function LinkButton({ to, kind = "solid", small, className, children }: { to: string; kind?: Kind; small?: boolean; className?: string; children: ReactNode }) {
   const cls = cn(btn(kind, small), className);
-  return /^https?:|\.\w+$/.test(to) ? <a href={to} className={cls} {...(to.startsWith("http") ? { target: "_blank", rel: "noreferrer" } : { download: true })}>{children}</a> : <Link to={to} className={cls}>{children}</Link>;
+  return /^https?:|\.\w+$/.test(to) ? <a href={to.startsWith("/") ? root + to : to} className={cls} {...(to.startsWith("http") ? { target: "_blank", rel: "noreferrer" } : { download: true })}>{children}</a> : <Link to={to} className={cls}>{children}</Link>;
 }
 export const TextLink = ({ to, children }: { to: string; children: ReactNode }) => (
   <Link to={to} className="inline-flex items-center gap-1 font-bold underline decoration-line decoration-2 underline-offset-4 hover:decoration-a2">

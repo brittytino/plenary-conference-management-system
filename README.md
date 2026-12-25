@@ -71,6 +71,16 @@ An institution can run all its conferences on one installation. Each has its own
 
 Import the repository in [Vercel](https://vercel.com/new), add a Postgres database under **Storage**, set `SETUP_TOKEN` to a long random value and redeploy. The email and payment settings work there too. Without a database the site runs as a demo.
 
+## The project website
+
+`landing/` is the marketing page for Plenary. It is a separate, static site, and the live demo is part of it at `/demo`. To host it on Vercel:
+
+1. Import this repository as a new project.
+2. Set **Root Directory** to `landing`. Keep the option to include files outside that directory turned on.
+3. Deploy. It needs no database and no other settings.
+
+The repository address is in `landing/src/site.ts`. After visible changes to the product, run `npm run build:landing && node scripts/landing-shots.mjs` to take new pictures.
+
 ## Make it yours
 
 - **The dashboard** has the name, dates, texts, tickets, taxes and theme of each conference. You do not need to edit code.
@@ -98,6 +108,7 @@ server/                Postgres, email, payments and HTTP
 docker/                setup, web server and backups
 api/                   the Vercel function
 src/                   the website and dashboard
+landing/               the website about Plenary itself, with the demo
 tests/                 API and browser tests
 ```
 
@@ -108,6 +119,7 @@ tests/                 API and browser tests
 | `npm run dev` | Development server with the API |
 | `npm test` | API tests on an in-memory store and embedded Postgres |
 | `npm run test:e2e` | Browser tests on the production build |
+| `npm run dev:landing`, `npm run build:landing` | The project website |
 | `npm run lint`, `npm run build` | Checks and production build |
 
 ## Contributing

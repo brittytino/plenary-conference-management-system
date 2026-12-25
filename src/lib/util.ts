@@ -1,10 +1,8 @@
 import type { Session, Settings } from "@shared/schema";
-import { clsx, type ClassValue } from "clsx";
 import { useEffect } from "react";
-import { twMerge } from "tailwind-merge";
 import { api } from "./api";
 
-export const cn = (...c: ClassValue[]) => twMerge(clsx(c));
+export { cn } from "./cn";
 
 const utc = (d: string) => new Date(`${d}T00:00:00Z`);
 export const fmtDay = (d: string, o: Intl.DateTimeFormatOptions = { day: "numeric", month: "long", year: "numeric" }) =>

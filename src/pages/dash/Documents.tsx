@@ -1,3 +1,4 @@
+import { root } from "@/lib/root";
 import type { Registration } from "@shared/schema";
 import { can } from "@shared/roles";
 import { QRCodeSVG } from "qrcode.react";
@@ -101,7 +102,7 @@ export function Certificates() {
       <Head title="Certificates"><PrintButton /></Head>
       {ready.length > 1 && <div className="no-print mb-6"><Tabs label="Certificate" value={kind} onChange={setKind} items={ready.map((k) => ({ value: k, label: KINDS[k] }))} /></div>}
       <article className="relative mx-auto flex aspect-[297/210] max-w-5xl flex-col overflow-hidden rounded-card bg-white p-[6%] text-[#10131f] print:rounded-none">
-        <img src="/shapes/loops.webp" alt="" className="absolute -right-[6%] -top-[8%] w-[34%]" />
+        <img src={`${root}/shapes/loops.webp`} alt="" className="absolute -right-[6%] -top-[8%] w-[34%]" />
         <div className="flex items-center gap-3"><Logo className="h-10" /><p className="font-extrabold">{s.name}</p></div>
         <p className="mt-auto text-lg font-semibold">Certificate of {KINDS[kind].toLowerCase()}</p>
         <p className="text-[clamp(1.4rem,4.6vw,3.4rem)] font-extrabold leading-tight tracking-tight">{name}</p>

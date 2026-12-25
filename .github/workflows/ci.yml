@@ -23,6 +23,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx playwright-core install --with-deps chromium
+      - run: npm run build:landing && npm run test:landing
       - run: npm run test:e2e
         env:
           E2E_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres

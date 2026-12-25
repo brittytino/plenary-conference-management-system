@@ -1,4 +1,5 @@
 import { createApp } from "@shared/app";
+import { root } from "./root";
 import { demoData } from "@shared/seed";
 import { MemoryStore } from "@shared/store";
 
@@ -59,5 +60,5 @@ export function demoRequest(method: string, path: string, body?: unknown): Retur
 export async function resetDemo() {
   await kv("readwrite", (s) => s.delete(KEY));
   localStorage.removeItem("plenary-demo-token");
-  location.assign("/");
+  location.assign(`${root}/`);
 }
