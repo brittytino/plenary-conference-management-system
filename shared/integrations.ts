@@ -1,5 +1,5 @@
 import { seal, unseal } from "./crypto.js";
-import { fieldsOf, infoOf, siteOnly, type Alert, type AlertPlugin, type AnalyticsPlugin, type CaptchaPlugin, type Email, type EmailPlugin, type Failure, type Kind, type PaymentPlugin, type Plugin, type PluginField, type PluginInfo, type Tools, type Values } from "./plugins/index.js";
+import { fieldsOf, infoOf, siteOnly, type Alert, type AlertPlugin, type AnalyticsPlugin, type CaptchaPlugin, type Email, type EmailPlugin, type Failure, type Kind, type MessagePlugin, type PaymentPlugin, type Plugin, type PluginField, type PluginInfo, type SigninPlugin, type TextMessage, type Tools, type Values } from "./plugins/index.js";
 import type { Rec } from "./schema.js";
 import { Scope } from "./scope.js";
 import type { Store } from "./store.js";
@@ -44,7 +44,9 @@ export interface Active<P extends Plugin = Plugin> {
 }
 interface PluginOf {
   email: EmailPlugin;
+  message: MessagePlugin;
   payment: PaymentPlugin;
+  signin: SigninPlugin;
   alert: AlertPlugin;
   captcha: CaptchaPlugin;
   analytics: AnalyticsPlugin;
@@ -102,8 +104,10 @@ export function createIntegrations(deps: IntegrationDeps) {
     if (deps.demo) return [];
     const [own, server] = await Promise.all([at(all, conf, "conference", kind), at(all, conf, "server", kind)]);
     const shared = [...server, ...env(kind).filter((e) => !server.some((s) => s.plugin.id === e.plugin.id))];
-    // Email falls through to the next provider and alerts go everywhere. For the rest, a conference's own setup replaces the server's.
-    return (kind === "email" || kind === "alert" ? [...own, ...shared] : own.length ? own : shared) as Active<PluginOf[K]>[];
+    // Email and messages fall through to the next provider and alerts go everywhere. For the rest, a conference's own setup replaces the server's.
+    // Accounts belong to the whole server, so a single conference cannot decide who somebody is.
+    if (kind === "signin") return shared as Active<PluginOf[K]>[];
+    return (kind === "email" || kind === "message" || kind === "alert" ? [...own, ...shared] : own.length ? own : shared) as Active<PluginOf[K]>[];
   }
   /** One integration, also when it is switched off: a payment that has begun must still be checked. */
   async function find(all: Store, conf: string, level: Level, id: string): Promise<Active | null> {
@@ -163,6 +167,24 @@ export function createIntegrations(deps: IntegrationDeps) {
       left = failed.map((f) => f.email);
     }
     if (left.length) console.error(`${left.length} emails were not sent by any provider${server ? ". Sign-in links need an email provider for every conference" : ""}`);
+  }
+  /** The same for messages to phones. */
+  async function sendTexts(all: Store, conf: string, texts: TextMessage[]) {
+    let left = texts;
+    for (const a of await active(all, conf, "message")) {
+      if (!left.length) return;
+      const failed: TextMessage[] = [], queue = [...left];
+      let error = "";
+      await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+        for (let m = queue.shift(); m; m = queue.shift()) {
+          const one = m;
+          await connect(a, (p, v, t) => p.connect(v, t).send(one)).catch((e: Error) => { failed.push(one); error = e.message; });
+        }
+      }));
+      await note(all, conf, a, failed.length ? `${failed.length} of ${left.length} messages failed: ${error}` : null);
+      left = failed;
+    }
+    if (left.length) console.error(`${left.length} messages were not sent by any provider`);
   }
   async function alert(all: Store, conf: string, alerts: Alert[]) {
     await Promise.all((await active(all, conf, "alert")).map(async (a) => {
@@ -246,5 +268,5 @@ export function createIntegrations(deps: IntegrationDeps) {
     if (r) await s.put(NAMES[level], { ...r, order: Math.min(...rows.map((x) => x.order)) - 1 } as Saved);
   }
 
-  return { byId, active, find, connect, mail, note, sendMail, alert, list, save, remove, first, siteOnly, info: deps.plugins.map(infoOf), canSave: deps.demo || Boolean(deps.secretKey), hasTools: Boolean(deps.tools) };
+  return { byId, active, find, connect, mail, note, sendMail, sendTexts, alert, list, save, remove, first, siteOnly, info: deps.plugins.map(infoOf), canSave: deps.demo || Boolean(deps.secretKey), hasTools: Boolean(deps.tools) };
 }

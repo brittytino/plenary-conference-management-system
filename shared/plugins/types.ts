@@ -80,6 +80,33 @@ export interface Alert {
   data: Record<string, unknown>;
 }
 
+/** A short message to a phone. */
+export interface TextMessage {
+  /** With + and country code, such as +919876543210. */
+  to: string;
+  name: string;
+  conference: string;
+  title: string;
+  text: string;
+  link: string;
+}
+
+export interface Profile {
+  /** Never changes for this person at this provider. */
+  id: string;
+  name: string;
+  email: string;
+  /** True only when the provider has checked that the email belongs to this person. */
+  verified: boolean;
+}
+export interface SigninFlow {
+  /** The address of the provider's sign-in page. */
+  begin(o: { state: string; nonce: string; challenge: string; redirectUri: string }): Promise<string>;
+  finish(o: { code: string; verifier: string; nonce: string; redirectUri: string }): Promise<Profile>;
+  /** Fails when the client ID or secret is wrong. */
+  check?(): Promise<unknown>;
+}
+
 interface Base {
   /** Lower-case letters, numbers and hyphens. Do not change it later. */
   id: string;
@@ -94,6 +121,18 @@ interface Base {
 export interface EmailPlugin extends Base {
   kind: "email";
   connect(v: Values, t: Tools): Mailer;
+}
+export interface MessagePlugin extends Base {
+  kind: "message";
+  /** Throws when the message was not accepted. The next provider then tries it. */
+  connect(v: Values, t: Tools): { send(m: TextMessage): Promise<unknown> };
+}
+/** Always for the whole server, because accounts are shared by its conferences. */
+export interface SigninPlugin extends Base {
+  kind: "signin";
+  /** What the button says after "Continue with". A field called `label` replaces it. */
+  label?: string;
+  connect(v: Values, t: Tools): SigninFlow;
 }
 export interface PaymentPlugin extends Base {
   kind: "payment";
@@ -122,9 +161,9 @@ export interface AnalyticsPlugin extends Base {
   /** Sent to the browser. `src` is loaded on public pages, and each visit fires a "plenary:page" event there. */
   script(v: Values): { src?: string; attributes?: Record<string, string>; endpoint?: string; key?: string };
 }
-export type Plugin = EmailPlugin | PaymentPlugin | AlertPlugin | CaptchaPlugin | AnalyticsPlugin;
+export type Plugin = EmailPlugin | MessagePlugin | PaymentPlugin | SigninPlugin | AlertPlugin | CaptchaPlugin | AnalyticsPlugin;
 export type Kind = Plugin["kind"];
-export const KINDS: Kind[] = ["email", "payment", "alert", "captcha", "analytics"];
+export const KINDS: Kind[] = ["email", "message", "payment", "signin", "alert", "captcha", "analytics"];
 
 /* ---------- small helpers for the built-in plugins ---------- */
 
@@ -135,6 +174,18 @@ export const json = (body: unknown, headers: Record<string, string> = {}): Reque
 export function address(from: string) {
   const m = /^(.*?)\s*<([^<>]+)>$/.exec(from.trim());
   return m ? { name: m[1]!.replace(/^"|"$/g, "").trim(), email: m[2]!.trim() } : { name: "", email: from.trim() };
+}
+/** Fills {{blanks}} in a JSON text. Values go in after parsing, so quotes in them cannot break it. */
+export function fill(body: string, m: Record<string, string>): unknown {
+  let shape: unknown;
+  try {
+    shape = JSON.parse(body);
+  } catch {
+    throw new Error("The request body is not valid JSON");
+  }
+  const walk = (x: unknown): unknown =>
+    typeof x === "string" ? x.replace(/\{\{(\w+)\}\}/g, (_, k: string) => m[k] ?? "") : Array.isArray(x) ? x.map(walk) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, walk(y)])) : x;
+  return walk(shape);
 }
 /** Runs `send` for each email, a few at a time, and collects the ones that failed. */
 export async function each(emails: Email[], send: (e: Email) => Promise<unknown>, atOnce = 5): Promise<Failure[]> {

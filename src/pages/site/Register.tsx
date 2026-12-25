@@ -7,10 +7,10 @@ import { PageHead } from "@/components/SiteLayout";
 import { Button, Form, LinkButton } from "@/components/ui";
 import { api, isDemo, useBoot, useWorkspace } from "@/lib/api";
 import { fmtMoney, fmtRange, todayIn, usePageTitle } from "@/lib/util";
-import { TicketCards } from "./shared";
+import { texts, TicketCards } from "./shared";
 
 export function Register() {
-  const { settings: s, content: c, me } = useBoot();
+  const { settings: s, content: c, me, texting } = useBoot();
   const { data: work } = useWorkspace();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -43,8 +43,9 @@ export function Register() {
           {!me ? <div className="mt-3"><p className="text-muted">You need an account, so you can come back to your ticket later.</p><div className="mt-6 flex flex-wrap gap-3"><LinkButton to={`/signup${next}`}>Create an account</LinkButton><LinkButton to={`/login${next}`} kind="soft">Sign in</LinkButton></div></div> : (
             <div className="mt-6">
               {ticket.price > 0 && <form className="mb-7" onSubmit={(e) => { e.preventDefault(); void apply(); }}><label htmlFor="coupon" className="mb-1.5 block text-sm font-bold">Discount code <span className="font-medium text-muted">(optional)</span></label><div className="flex max-w-sm gap-2"><input id="coupon" className="field uppercase" value={coupon} onChange={(e) => setCoupon(e.target.value)} aria-describedby="coupon-note" /><Button type="submit" kind="soft" disabled={!coupon.trim()}>Apply</Button></div><p id="coupon-note" role="status" className={couponError ? "mt-1.5 text-sm font-semibold text-bad" : "mt-1.5 text-sm text-good"}>{couponError || (offer && "Discount applied")}</p></form>}
-              <Form initial={{ badgeName: me.name, affiliation: me.affiliation, country: me.country }} submit={q!.total ? "Register and see payment details" : "Register"} onSubmit={async (v) => { const r = await api<Registration>("POST", "/registrations", { ...v, ticketId: ticket.id, coupon: offer?.code ?? "" }); await qc.invalidateQueries(); setDone(r); scrollTo({ top: 0 }); }} fields={[
+              <Form initial={{ badgeName: me.name, affiliation: me.affiliation, country: me.country, phone: me.phone ?? "", textOk: me.textOk ?? false }} submit={q!.total ? "Register and see payment details" : "Register"} onSubmit={async (v) => { const r = await api<Registration>("POST", "/registrations", { ...v, ticketId: ticket.id, coupon: offer?.code ?? "" }); await qc.invalidateQueries(); setDone(r); scrollTo({ top: 0 }); }} fields={[
                 { key: "badgeName", label: "Name on your badge", required: true }, { key: "affiliation", label: "Affiliation", half: true }, { key: "country", label: "Country", half: true, autoComplete: "country-name" },
+                ...(texting ? texts : []),
                 { key: "dietary", label: "Dietary needs" }, { key: "accessibility", label: "Access needs", type: "area", hint: "Anything that would help you take part. Only the conference team can see this." },
                 ...(ticket.price > 0 ? [{ key: "billingName", label: "Name on the invoice", half: true, hint: "If your institution pays" }, { key: "billingTaxId", label: "GSTIN or tax ID", half: true }, { key: "billingAddress", label: "Billing address", type: "area" as const }] : []),
               ]}>{policies.length > 0 && <p className="text-sm text-muted">By registering you accept: {policies.map((p, i) => <span key={p.id}>{i > 0 && ", "}<Link className="font-bold text-ink underline underline-offset-2" to={`/p/${p.slug}`} target="_blank">{p.title}</Link></span>)}.</p>}</Form>

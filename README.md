@@ -18,11 +18,16 @@ An open-source conference management system: a 3D public site, call for papers, 
 - Tickets in different currencies, for example INR for Indian delegates and USD for foreign ones
 - Early-bird dates, ticket limits and discount codes
 - UPI QR code with the amount filled in and bank transfer, or Razorpay, Stripe, PhonePe, Cashfree, PayPal, Mollie and Paystack
-- Email through Gmail, Brevo, Resend, Amazon SES, your own mail server and others, with a second provider as a backup
-- Alerts in Slack, Discord, Google Chat or Telegram, and webhooks for your own systems
-- [Plugins](docs/plugins.md) for any other service, as a single file
 - Tax invoices with numbers, your own tax lines (CGST and SGST, VAT, or none) and buyer tax IDs
 - Reports by currency, ticket and country, refund records and CSV files
+
+**Your own services**
+
+- Email through Gmail, Brevo, Resend, Amazon SES, your own mail server and others, with a second provider as a backup
+- SMS and WhatsApp for people who ask for them, through Meta, Twilio, Gupshup, MSG91, Vonage or Plivo
+- Sign-in with Google, Microsoft, ORCID, GitHub or your institution, next to email and password
+- Alerts in Slack, Discord, Google Chat or Telegram, and webhooks for your own systems
+- [Plugins](docs/plugins.md) for any other service, as a single file
 
 **On the day**: badge printing, check-in by camera or name, live counts.
 

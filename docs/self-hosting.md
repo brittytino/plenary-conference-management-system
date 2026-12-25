@@ -43,7 +43,7 @@ Edit `.env`, then run `docker compose up -d`.
 
 ### Email, payments and other services
 
-Set these up under **Dashboard → Integrations**: email through Gmail, Brevo, Resend, your own mail server and others, payments through Razorpay, Stripe, PhonePe, PayPal and others, alerts, spam protection and visitor statistics. [Integrations and plugins](plugins.md) explains them, and how to add your own.
+Set these up under **Dashboard → Integrations**: email through Gmail, Brevo, Resend, your own mail server and others, payments through Razorpay, Stripe, PhonePe, PayPal and others, SMS and WhatsApp, sign-in with Google and others, alerts, spam protection and visitor statistics. [Integrations and plugins](plugins.md) explains them, and how to add your own.
 
 Set up email first, for every conference. Without it, people cannot reset their own passwords.
 
@@ -107,6 +107,7 @@ location / {
 | The site does not open | `docker compose ps`, then `docker compose logs web app` |
 | No HTTPS certificate | Check that the DNS points here and that ports 80 and 443 are open |
 | Locked out of the administrator account | `docker compose exec app node server.cjs admin you@example.org` prints a link to choose a new password |
+| Signing in with Google or another provider fails | The redirect address at the provider must be exactly `SITE_URL` followed by `/signin/callback`, and people must open the site at that same address |
 | Emails do not arrive | **Dashboard → Integrations** shows the last problem and has a test button |
 | Monitoring | `/api/health` answers 200 when the app and database work |
 

@@ -8,5 +8,5 @@ First release.
 
 - Several conferences on one server, with shared accounts and a separate role in each
 - Public site, call for papers, blind review, registration, payments, tax invoices, check-in and certificates
-- Integrations with your own accounts: email, payments, alerts, spam protection and statistics, plus your own plugins
+- Integrations with your own accounts: email, SMS and WhatsApp, payments, sign-in with Google and others, alerts, spam protection and statistics, plus your own plugins
 - Docker Compose with automatic HTTPS and daily backups

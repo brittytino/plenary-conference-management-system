@@ -21,6 +21,12 @@ const timezone = z.string().refine((v) => {
   }
 }, "Use a time zone such as Europe/Lisbon");
 
+/** People type spaces, brackets and hyphens, so those are dropped. */
+const phone = z.string().max(40).transform((v) => v.replace(/[\s().-]/g, "")).pipe(z.string().regex(/^$|^\+[1-9]\d{7,14}$/, "Start with + and your country code, such as +91 98765 43210"));
+const texting = { phone: phone.optional(), textOk: z.boolean().optional() };
+const phoneNeeded = (v: { phone?: string; textOk?: boolean }) => !v.textOk || Boolean(v.phone);
+const phoneMessage = { path: ["phone"], message: "Enter your number to get messages" };
+
 export const THEMES = ["coral", "ocean", "forest", "violet"] as const;
 
 export const settingsSchema = z
@@ -193,6 +199,10 @@ export interface User extends Rec {
   role: Role;
   /** Runs the whole server: every conference, and who else is an administrator. */
   admin?: boolean;
+  /** With country code, such as +919876543210. */
+  phone?: string;
+  /** Agreed to get short updates by SMS or WhatsApp. */
+  textOk?: boolean;
   passwordHash?: string;
 }
 /** A person's role in one conference. The id is the user's id. */
@@ -219,7 +229,16 @@ export interface SiteAdmin {
   conferences: (ConferenceSummary & { slug: string; listed: boolean; people: number; registrations: number; papers: number })[];
   admins: { id: string; name: string; email: string }[];
 }
-export type PublicUser = Omit<User, "passwordHash">;
+export type PublicUser = Omit<User, "passwordHash"> & { hasPassword?: boolean };
+/** An account at Google or another provider that opens this account. */
+export interface Identity extends Rec {
+  provider: string;
+  userId: string;
+  /** The name or email at the provider, to recognize it. */
+  label: string;
+  /** The email that the provider has verified, or empty. */
+  email: string;
+}
 
 const password = z.string().min(10, "Use at least 10 characters").max(200);
 export const signupSchema = z.object({ name: required(120), email, password, affiliation: text(160).default("") });
@@ -237,7 +256,8 @@ export const profileSchema = z.object({
   country: text(80),
   bio: text(1000),
   expertise: z.array(required(80)).max(30),
-});
+  ...texting,
+}).refine(phoneNeeded, phoneMessage);
 
 export const registrationSchema = z.object({
   ticketId: z.string().max(60),
@@ -251,6 +271,7 @@ export const registrationSchema = z.object({
   billingTaxId: text(60).default(""),
   coupon: z.string().trim().toUpperCase().max(40).default(""),
 });
+export const textingSchema = z.object(texting).refine(phoneNeeded, phoneMessage);
 export const couponSchema = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{3,40}$/, "Use 3 to 40 letters, numbers and hyphens"),
   percent: z.coerce.number().min(1).max(100),
@@ -369,6 +390,8 @@ export const broadcastSchema = z.object({
   title: required(160),
   body: required(3000),
   audience: z.enum(["everyone", "registered", "authors", "reviewers"]),
+  /** Also as SMS or WhatsApp, to people who agreed. */
+  text: z.boolean().default(false),
 });
 
 export interface Bootstrap {
@@ -379,6 +402,9 @@ export interface Bootstrap {
   needsSetup: boolean;
   emailEnabled: boolean;
   payments: { id: string; label: string; currencies?: string[] }[];
+  /** Whether SMS or WhatsApp is set up. */
+  texting: boolean;
+  signin: { id: string; label: string }[];
   /** The spam check on public forms. */
   captcha: { script: string; global: string; siteKey: string } | null;
   analytics: { id: string; src?: string; attributes?: Record<string, string>; endpoint?: string; key?: string }[];

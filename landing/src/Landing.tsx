@@ -38,13 +38,14 @@ const AREAS: [string, string[]][] = [
   ["Afterwards", ["Certificates for attending, presenting and reviewing", "A public page to verify each one", "Session feedback and CSV files"]],
 ];
 
-const SERVICES = KINDS.map((k) => [{ email: "Email", payment: "Payments", alert: "Alerts and automation", captcha: "Spam protection", analytics: "Visitor statistics" }[k], builtin.filter((p) => p.kind === k).map((p) => p.name)] as const);
+const SERVICES = KINDS.map((k) => [{ email: "Email", message: "SMS and WhatsApp", payment: "Payments", signin: "Sign-in", alert: "Alerts and automation", captcha: "Spam protection", analytics: "Visitor statistics" }[k], builtin.filter((p) => p.kind === k).map((p) => p.name)] as const);
 
 const FAQ: [string, string][] = [
   ["What does it cost?", "Nothing. Plenary is free under the MIT licence, also for commercial events. You pay for your own server and domain, and the usual fees of the payment and email providers you choose."],
   ["What do I need to run it?", "A Linux server with Docker and a domain that points to it. The setup script creates the passwords, and HTTPS certificates are handled for you."],
   ["Can people pay online?", "Yes. Attendees can scan a UPI code, send a bank transfer, or pay through Razorpay, Stripe, PhonePe, Cashfree, PayPal, Mollie or Paystack if you connect your own account. UPI and bank payments are confirmed by your finance team."],
   ["Does it handle GST?", "You enter your tax lines, such as CGST 9% and SGST 9%, or VAT in another country, and Plenary puts them on numbered invoices. It does not file returns or register e-invoices, so check with your accountant which taxes apply."],
+  ["Can people sign in with Google?", "Yes, and with Microsoft, ORCID, GitHub or your institution's own login, if you connect them. Email and password always work."],
   ["Can one server run several conferences?", "Yes. Each has its own address, website, team, papers, tickets and invoice numbers. People keep one account and can have a different role in each."],
   ["How large can a conference be?", "It is designed for conferences with up to a few thousand people."],
   ["Which languages does it support?", "The interface is in English. Your own texts can be in any language."],

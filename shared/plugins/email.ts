@@ -1,4 +1,4 @@
-import { address, basic, batches, each, json, str, type EmailPlugin, type PluginField } from "./types.js";
+import { address, basic, batches, each, fill, json, str, type EmailPlugin, type PluginField } from "./types.js";
 
 const from: PluginField = {
   key: "from", label: "Send from", required: true, hint: "Such as Meridian 2027 <hello@example.org>. The provider must allow this address.",
@@ -117,17 +117,6 @@ export const emailPlugins: EmailPlugin[] = [
       { key: "key", label: "Value of the key header", type: "password", secret: true, required: true, half: true, hint: "Such as Bearer abc123" },
       { key: "body", label: "Request body (JSON)", type: "area", required: true, default: '{\n  "from": "{{from}}",\n  "to": "{{to}}",\n  "subject": "{{subject}}",\n  "text": "{{text}}",\n  "reply_to": "{{replyTo}}"\n}', hint: "Plenary fills in {{from}}, {{to}}, {{subject}}, {{text}} and {{replyTo}}" }, from,
     ],
-    connect: (v, t) => {
-      let shape: unknown;
-      try {
-        shape = JSON.parse(str(v, "body"));
-      } catch {
-        throw new Error("The request body is not valid JSON");
-      }
-      // Values go into the parsed text, so quotes in a message cannot break the request.
-      const fill = (x: unknown, m: Record<string, string>): unknown =>
-        typeof x === "string" ? x.replace(/\{\{(\w+)\}\}/g, (_, k: string) => m[k] ?? "") : Array.isArray(x) ? x.map((y) => fill(y, m)) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, fill(y, m)])) : x;
-      return { send: (emails) => each(emails, (e) => t.request(str(v, "url"), json(fill(shape, { from: str(v, "from"), replyTo: "", ...e }), { [str(v, "header")]: str(v, "key") }))) };
-    },
+    connect: (v, t) => ({ send: async (emails) => { const body = str(v, "body"); fill(body, {}); return each(emails, (e) => t.request(str(v, "url"), json(fill(body, { from: str(v, "from"), replyTo: "", ...e }), { [str(v, "header")]: str(v, "key") }))); } }),
   },
 ];

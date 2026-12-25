@@ -8,7 +8,7 @@ import { loadPlugins, presetsFromEnv } from "../server/plugins.js";
 import { createTools } from "../server/tools.js";
 import { createApp } from "../shared/app.js";
 import type { Integrations } from "../shared/integrations.js";
-import { builtin, type EmailPlugin, type PaymentPlugin, type Plugin, type Values } from "../shared/plugins/index.js";
+import { builtin, type EmailPlugin, type MessagePlugin, type PaymentPlugin, type Plugin, type SigninPlugin, type Values } from "../shared/plugins/index.js";
 import type { Bootstrap } from "../shared/schema.js";
 import { MemoryStore, type Store } from "../shared/store.js";
 
@@ -279,4 +279,212 @@ test("own plugin files are loaded, broken ones are skipped", async () => {
   assert.equal(said.length, 2);
   assert.equal((await loadPlugins(join(dir, "none"))).length, builtin.length);
   assert.deepEqual(presetsFromEnv({ EMAIL_FROM: "a@b.c", SMTP_URL: "smtp://x", STRIPE_SECRET_KEY: "k" }).map((p) => p.plugin), ["smtp", "stripe"]);
+});
+
+const text = { to: "+919876543210", name: "Asha", conference: "Meridian", title: "Your place is confirmed", text: 'Ticket "A"\nis ready', link: "https://conf.test/d" };
+test("message providers get the request they expect", async () => {
+  const sid = `AC${"a".repeat(32)}`, hx = `HX${"b".repeat(32)}`;
+  const cases: Record<string, { v: Values; url: string; auth: [string, string]; has: string[]; ok?: unknown }> = {
+    whatsapp: { v: { id: "123", token: "T", template: "news", language: "en", version: "v25.0" }, url: "https://graph.facebook.com/v25.0/123/messages", auth: ["authorization", "Bearer T"], has: ['"to":"919876543210"', '"name":"news"', '"Ticket \\"A\\" is ready"'] },
+    "twilio-whatsapp": { v: { sid, token: "T", from: "+14155238886", content: hx }, url: `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, auth: ["authorization", `Basic ${btoa(`${sid}:T`)}`], has: ['"To":"whatsapp:+919876543210"', '"From":"whatsapp:+14155238886"', hx] },
+    gupshup: { v: { key: "K", app: "conf", from: "+911234567890", template: "tid" }, url: "https://api.gupshup.io/wa/api/v1/template/msg", auth: ["apikey", "K"], has: ['"destination":"919876543210"', '"src.name":"conf"'], ok: { status: "submitted" } },
+    msg91: { v: { key: "K", template: "tid" }, url: "https://control.msg91.com/api/v5/flow", auth: ["authkey", "K"], has: ['"mobiles":"919876543210"', '"var1":"Asha"', '"template_id":"tid"'], ok: { type: "success" } },
+    twilio: { v: { sid, token: "T", from: `MG${"c".repeat(32)}` }, url: `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, auth: ["authorization", `Basic ${btoa(`${sid}:T`)}`], has: ['"MessagingServiceSid"', '"To":"+919876543210"', "https://conf.test/d"] },
+    vonage: { v: { key: "K", secret: "S", from: "+441234567890" }, url: "https://rest.nexmo.com/sms/json", auth: ["none", ""], has: ['"api_secret":"S"', '"to":"919876543210"', '"type":"text"'], ok: { messages: [{ status: "0" }] } },
+    plivo: { v: { id: "MA1", token: "T", from: "+14155550100" }, url: "https://api.plivo.com/v1/Account/MA1/Message/", auth: ["authorization", `Basic ${btoa("MA1:T")}`], has: ['"dst":"919876543210"', '"src":"14155550100"'] },
+    "message-api": { v: { url: "https://sms.test/x", header: "X-Key", key: "K", body: '{"n":"{{number}}","m":"{{message}}"}' }, url: "https://sms.test/x", auth: ["x-key", "K"], has: ['"n":"919876543210"', 'Meridian: Ticket \\"A\\" is ready https://conf.test/d'] },
+  };
+  assert.deepEqual(Object.keys(cases).sort(), builtin.filter((p) => p.kind === "message").map((p) => p.id).sort(), "all of them are tested");
+  for (const [id, x] of Object.entries(cases)) {
+    const net = internet(() => x.ok ?? {});
+    await get<MessagePlugin>(id).connect(x.v, net.tools).send(text);
+    const c = net.calls[0]!;
+    assert.equal(c.url, x.url);
+    assert.equal(c.headers.get(x.auth[0]) ?? "", x.auth[1], id);
+    const body = c.body.startsWith("{") ? c.body : JSON.stringify(Object.fromEntries(new URLSearchParams(c.body)));
+    for (const h of x.has) assert.ok(body.includes(h), `${id}: ${h} in ${body}`);
+    await assert.rejects(get<MessagePlugin>(id).connect(x.v, internet(() => new Response("no", { status: 401 })).tools).send(text), /401/, id);
+  }
+  // These answer 200 even when they refuse a message.
+  await assert.rejects(get<MessagePlugin>("msg91").connect(cases.msg91!.v, internet(() => ({ type: "error", message: "bad template" })).tools).send(text), /bad template/);
+  await assert.rejects(get<MessagePlugin>("vonage").connect(cases.vonage!.v, internet(() => ({ messages: [{ status: "4", "error-text": "Bad Credentials" }] })).tools).send(text), /Bad Credentials/);
+});
+
+test("messages go only to people who agreed, and move on to the next provider", async () => {
+  const { boss, net, as } = await setup((c) => (c.url.includes("plivo") ? new Response("down", { status: 500 }) : { messages: [{ status: "0" }] }));
+  const boot = async (who = as()) => (await who("GET", "/bootstrap")).body as Bootstrap;
+  assert.equal((await boot()).texting, false);
+  await boss("PUT", "/integrations/plivo", save({ id: "MA1", token: "tok-1", from: "CONF" }));
+  await boss("PUT", "/integrations/vonage", save({ key: "K", secret: "sec-1", from: "CONF" }));
+  assert.equal((await boot()).texting, true);
+  assert.match(((await boss("POST", "/integrations/vonage/test", { level: "server" })).body as { error: string }).error, /phone number/);
+
+  const ticket = (await boot()).content.tickets.find((t) => t.price > 0 && !t.until)!;
+  const people = await Promise.all(["asha", "ben"].map(async (n) => as((await as()("POST", "/auth/signup", { name: n, email: `${n}@test.org`, password })).setToken)));
+  const reg = (extra: object) => ({ ticketId: ticket.id, badgeName: "x", ...extra });
+  assert.equal((await people[0]!("POST", "/registrations", reg({ textOk: true, phone: "" }))).status, 422, "a number is needed");
+  assert.equal((await people[0]!("POST", "/registrations", reg({ textOk: true, phone: "98765 43210" }))).status, 422, "with a country code");
+  net.calls.length = 0;
+  assert.equal((await people[0]!("POST", "/registrations", reg({ textOk: true, phone: "+91 98765-43210" }))).status, 200);
+  assert.deepEqual(net.calls.map((c) => new URL(c.url).host), ["api.plivo.com", "rest.nexmo.com"]);
+  assert.equal(new URLSearchParams(net.calls[1]!.body).get("to"), "919876543210");
+  net.calls.length = 0;
+  assert.equal((await people[1]!("POST", "/registrations", reg({ textOk: false, phone: "+919999999999" }))).status, 200);
+  assert.equal(net.calls.length, 0, "a number without consent is not used");
+
+  const send = async (extra: object) => (await boss("POST", "/broadcast", { title: "Room change", body: "Now in room B", audience: "registered", ...extra })).body as { count: number; texts: number };
+  assert.deepEqual(await send({}), { count: 2, texts: 0 });
+  assert.equal(net.calls.length, 0);
+  assert.deepEqual(await send({ text: true }), { count: 2, texts: 1 });
+  assert.ok(!JSON.stringify((await boss("GET", "/workspace")).body).includes("9876543210"), "organizers do not see numbers");
+  assert.equal((await boot(people[0]!)).me!.phone, "+919876543210");
+});
+
+const jwt = (claims: object) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+type Who = { sub: string; name?: string; email?: string; email_verified?: boolean };
+async function signinSite() {
+  let who: Who = { sub: "1" }, nonce = "", broken = {};
+  const site = await setup((c) => {
+    if (c.url.includes("orcid")) return { orcid: "0000-0002-1825-0097", name: "Josiah" };
+    return { id_token: jwt({ iss: "https://accounts.google.com", aud: "cid", exp: Date.now() / 1000 + 60, nonce, ...who, ...broken }) };
+  });
+  await site.boss("PUT", "/integrations/google", save({ id: "cid", secret: "google-secret" }));
+  await site.boss("PUT", "/integrations/orcid", save({ id: "APP-1", secret: "orcid-secret", mode: "live" }));
+  const begin = async (as = site.as(), id = "google", body: object = {}) => {
+    const r = await as("POST", `/auth/signin/${id}`, body);
+    if (r.status !== 200) return { r, state: "", key: "", url: new URL("https://none.test") };
+    const { url, key } = r.body as { url: string; key: string }, u = new URL(url);
+    nonce = u.searchParams.get("nonce") ?? "";
+    return { r, state: u.searchParams.get("state")!, key, url: u };
+  };
+  const enter = async (w: Who, as = site.as(), id = "google", body: object = {}) => {
+    who = w;
+    const b = await begin(as, id, body);
+    return b.r.status === 200 ? as("POST", "/auth/signin/finish", { state: b.state, key: b.key, code: "c" }) : b.r;
+  };
+  const me = async (token?: string | null, at = "") => ((await site.as(token, at)("GET", "/bootstrap")).body as Bootstrap).me;
+  return { ...site, begin, enter, me, tamper: (x: object) => (broken = x) };
+}
+const asha: Who = { sub: "g1", name: "Asha Rao", email: "Asha@Test.org", email_verified: true };
+
+test("sign in with Google: new account, then the same one again", async () => {
+  const { as, boss, begin, enter, me, net, tamper, token } = await signinSite();
+  assert.deepEqual(((await as()("GET", "/bootstrap")).body as Bootstrap).signin, [{ id: "google", label: "Google" }, { id: "orcid", label: "ORCID iD" }]);
+  const b = await begin(as(), "google", { next: "/register?ticket=t1" });
+  assert.deepEqual([b.url.origin, b.url.searchParams.get("redirect_uri"), b.url.searchParams.get("code_challenge_method")], ["https://accounts.google.com", "https://conf.test/signin/callback", "S256"]);
+  // The secret and the matching verifier only travel from server to server.
+  const { createHash } = await import("node:crypto");
+  const r = await enter(asha, as(), "google", { next: "/register?ticket=t1" });
+  assert.deepEqual([r.status, r.body], [200, { path: "/register?ticket=t1" }]);
+  const sent = new URLSearchParams(net.calls.at(-1)!.body);
+  assert.equal(sent.get("client_secret"), "google-secret");
+  assert.equal(sent.get("code_verifier")!.length >= 43, true);
+  assert.notEqual(createHash("sha256").update(sent.get("code_verifier")!).digest("base64url"), b.url.searchParams.get("code_challenge"), "a new one each time");
+  const first = (await me(r.setToken))!;
+  assert.deepEqual([first.name, first.email, first.hasPassword, first.role], ["Asha Rao", "asha@test.org", false, "member"]);
+  const again = await enter({ ...asha, name: "Changed", email: "other@test.org" });
+  assert.equal((await me(again.setToken))!.id, first.id, "known by Google's id, not by the email");
+
+  // Links that leave the site are ignored, and so are answers meant for another browser or used twice.
+  assert.deepEqual((await enter(asha, as(), "google", { next: "//evil.test" })).body, { path: "/dashboard" });
+  const c = await begin();
+  assert.equal((await as()("POST", "/auth/signin/finish", { state: c.state, key: "someone else", code: "c" })).status, 400);
+  assert.equal((await as()("POST", "/auth/signin/finish", { state: c.state, key: c.key, code: "c" })).status, 200);
+  assert.equal((await as()("POST", "/auth/signin/finish", { state: c.state, key: c.key, code: "c" })).status, 400);
+  for (const x of [{ aud: "another-app" }, { nonce: "old" }, { iss: "https://evil.test" }, { exp: 1 }]) {
+    tamper(x);
+    const no = await enter(asha);
+    assert.deepEqual([no.status, no.setToken], [502, undefined], JSON.stringify(x));
+  }
+  tamper({});
+  // Accounts belong to the server, so one conference cannot set this up for itself.
+  assert.equal((await boss("PUT", "/integrations/google", save({ id: "x", secret: "y" }, "conference"))).status, 409);
+  await boss("POST", "/site/conferences", { name: "Second", slug: "second" });
+  const there = await enter({ ...asha, sub: "g9", email: "new@test.org" }, as(null, "/e/second"));
+  assert.deepEqual(there.body, { path: "/e/second/dashboard" });
+  const people = async (at: string) => ((await as(token, at)("GET", "/workspace")).body as { organizer: { users: { email: string }[] } }).organizer.users.map((u) => u.email);
+  assert.ok((await people("/e/second")).includes("new@test.org"));
+  assert.ok(!(await people("")).includes("new@test.org"));
+});
+
+test("an account is never opened just because the email matches", async () => {
+  const { as, boss, enter, me, store } = await signinSite();
+  // Someone signs up with an address that is not theirs. The real owner must not end up in that account.
+  const squatter = as((await as()("POST", "/auth/signup", { name: "x", email: "asha@test.org", password })).setToken);
+  assert.equal((await enter(asha)).status, 409);
+  // The same through a provider that does not confirm emails.
+  const orcid = await enter({ sub: "" }, as(), "orcid");
+  assert.deepEqual(orcid.body, { need: { name: "Josiah", email: "" } });
+
+  // Connecting needs the password, and then works.
+  assert.equal((await enter(asha, squatter, "google", { link: true, password: "wrong" })).status, 403);
+  assert.equal((await enter(asha, as(), "google", { link: true })).status, 401);
+  assert.equal((await enter(asha, squatter, "google", { link: true, password })).status, 200);
+  const list = (await squatter("GET", "/me/signins")).body as { id: string; name: string; label: string }[];
+  assert.deepEqual([list[0]!.name, list[0]!.label], ["Google", "asha@test.org"]);
+  assert.equal((await me((await enter(asha)).setToken))!.name, "x");
+  assert.equal((await enter(asha, boss, "google", { link: true, password })).status, 409, "belongs to someone else");
+
+  // Unconfirmed addresses never match an account.
+  assert.deepEqual((await enter({ sub: "g5", name: "N", email: "boss@test.org", email_verified: false })).body, { need: { name: "N", email: "boss@test.org" } });
+  assert.equal((await squatter("DELETE", `/me/signins/${list[0]!.id}`)).status, 200);
+  assert.equal(((await store.list("identities"))).length, 0);
+
+  // An invited person has no password yet, so nobody else can be in the account. The old invitation stops working.
+  const { path } = (await boss("POST", "/users", { name: "Rev", email: "rev@test.org", role: "reviewer" })).body as { path: string };
+  const rev = await enter({ sub: "g7", name: "Rev", email: "rev@test.org", email_verified: true });
+  assert.deepEqual([(await me(rev.setToken))!.role, (await me(rev.setToken))!.hasPassword], ["reviewer", false]);
+  assert.equal((await as()("POST", "/auth/reset", { token: path.split("#")[1], password })).status, 400);
+  const mine = (await as(rev.setToken)("GET", "/me/signins")).body as { id: string }[];
+  assert.equal((await as(rev.setToken)("DELETE", `/me/signins/${mine[0]!.id}`)).status, 409, "the only way in");
+  assert.equal((await as(rev.setToken)("POST", "/me/password", { current: "", password })).status, 200, "a first password");
+});
+
+test("ORCID shares no email, so the person enters one", async () => {
+  const { as, boss, begin, me, enter } = await signinSite();
+  const visit = async (email: string) => {
+    const b = await begin(as(), "orcid"), t = { state: b.state, key: b.key };
+    const r = await as()("POST", "/auth/signin/finish", { ...t, code: "c" });
+    if (!(r.body as { need?: object }).need) return r;
+    assert.equal(r.setToken, undefined);
+    assert.equal((await as()("POST", "/auth/signin/complete", { ...t, key: "stolen", name: "J", email })).status, 400);
+    assert.equal((await as()("POST", "/auth/signin/complete", { ...t, name: "J", email: "boss@test.org" })).status, 409);
+    return as()("POST", "/auth/signin/complete", { ...t, name: "J", email });
+  };
+  const r = await visit("asha@test.org");
+  const j = (await me(r.setToken))!;
+  assert.equal(j.email, "asha@test.org");
+  assert.equal((await me((await visit("")).setToken))!.id, j.id, "straight in the second time");
+  // The address was typed, not confirmed, so its real owner is not let into this account.
+  assert.equal((await enter(asha)).status, 409);
+  // A password link proves who owns it, and disconnects the ORCID of whoever made the account.
+  const { path } = (await boss("POST", `/users/${j.id}/reset-link`)).body as { path: string };
+  const owner = (await as()("POST", "/auth/reset", { token: path.split("#")[1], password })).setToken;
+  assert.deepEqual((await as(owner)("GET", "/me/signins")).body, []);
+  assert.equal((await me(r.setToken)), null, "and signs them out");
+  // Deleting the account leaves nothing behind.
+  assert.equal((await as(owner)("POST", "/me/delete", { password })).status, 200);
+});
+
+test("sign-in providers: Microsoft, GitHub, OpenID Connect and the key check", async () => {
+  const o = { code: "c", verifier: "v", nonce: "n", redirectUri: "https://conf.test/signin/callback" }, exp = Date.now() / 1000 + 60;
+  const tenant = "11111111-2222-3333-4444-555555555555", base = `https://login.microsoftonline.com/${tenant}`;
+  const ms = async (upn: string) => get<SigninPlugin>("microsoft").connect({ id: "a", secret: "s", tenant }, internet(() => ({ id_token: jwt({ iss: `${base}/v2.0`, aud: "a", exp, nonce: "n", sub: "m1", name: "M", preferred_username: upn, email: "boss@test.org" }) })).tools).finish(o);
+  assert.deepEqual(await ms("m@uni.edu"), { id: `${base}/v2.0|m1`, name: "M", email: "m@uni.edu", verified: true });
+  assert.equal((await ms("boss_test.org#EXT#@uni.onmicrosoft.com")).verified, false, "guests can carry any address");
+
+  const gh = internet((c) => (c.url.endsWith("/access_token") ? { access_token: "T" } : c.url.endsWith("/emails") ? [{ email: "old@x.org", verified: false, primary: false }, { email: "g@x.org", verified: true, primary: true }] : { id: 7, login: "gee", name: null }));
+  assert.deepEqual(await get<SigninPlugin>("github").connect({ id: "a", secret: "s" }, gh.tools).finish(o), { id: "7", name: "gee", email: "g@x.org", verified: true });
+
+  const issuer = "https://login.uni.edu/realms/staff";
+  const doc = { issuer, authorization_endpoint: `${issuer}/auth`, token_endpoint: `${issuer}/token`, userinfo_endpoint: `${issuer}/me` };
+  const kc = internet((c) => (c.url.includes("well-known") ? doc : c.url.endsWith("/me") ? { sub: "k1", email: "k@uni.edu", email_verified: true, name: "K" } : { access_token: "T", id_token: jwt({ iss: issuer, aud: ["a"], exp, nonce: "n", sub: "k1" }) }));
+  assert.deepEqual(await get<SigninPlugin>("openid").connect({ issuer: `${issuer}/`, id: "a", secret: "s" }, kc.tools).finish(o), { id: `${issuer}|k1`, name: "K", email: "k@uni.edu", verified: true });
+  await assert.rejects(get<SigninPlugin>("openid").connect({ issuer: "https://other.edu", id: "a", secret: "s" }, kc.tools).begin({ ...o, state: "s", challenge: "c" }), /OpenID Connect/);
+
+  const check = (id: string, status: number, body: object) => get<SigninPlugin>(id).connect({ id: "a", secret: "s", tenant }, internet(() => new Response(JSON.stringify(body), { status })).tools).check!();
+  await check("google", 400, { error: "invalid_grant" }); // the made-up code is refused, so the client is known
+  await assert.rejects(check("google", 401, { error: "invalid_client" }));
+  await assert.rejects(check("github", 200, { error: "incorrect_client_credentials" }));
+  await assert.rejects(check("microsoft", 400, { error_description: "AADSTS700016: Application not found" }));
 });

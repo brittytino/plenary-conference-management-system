@@ -3,14 +3,16 @@ import { QRCodeSVG } from "qrcode.react";
 import { CalendarPlus, Printer } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { base } from "@/lib/base";
 import { can, ROLE_INFO, type Cap } from "@shared/roles";
 import { Button, ConfirmButton, Empty, Form, LinkButton, Modal, Paragraphs, Status, TextLink } from "@/components/ui";
-import { api, useAct, useBoot, useWorkspace } from "@/lib/api";
+import { api, isDemo, useAct, useBoot, useWorkspace } from "@/lib/api";
+import { leaveFor } from "@/components/SignIn";
 import { canSubmit, cn, daysUntil, fmtMoney, fmtRange, fmtStamp, plural, save, saveIcs } from "@/lib/util";
 import { SessionList } from "../site/Schedule";
+import { texts } from "../site/shared";
 import { Head } from "./Dashboard";
 
 export function Welcome() {
@@ -118,28 +120,49 @@ export function Notifications() {
   );
 }
 export function Profile() {
-  const { settings: s, me } = useBoot();
+  const { settings: s, me, texting } = useBoot();
   const qc = useQueryClient();
+  const phone = texting || Boolean(me!.phone);
   return (
     <>
       <Head title="Profile" />
       <div className="grid items-start gap-6 xl:grid-cols-[1.4fr_1fr]">
-        <section className="card p-7"><Form submit="Save profile" initial={{ name: me!.name, affiliation: me!.affiliation, country: me!.country, bio: me!.bio, expertise: me!.expertise }} onSubmit={async (v) => { await api("PATCH", "/me", v); await qc.invalidateQueries(); toast.success("Profile saved"); }} fields={[{ key: "name", label: "Name", required: true }, { key: "affiliation", label: "Affiliation", half: true }, { key: "country", label: "Country", half: true }, { key: "bio", label: "Short bio", type: "area" }, { key: "expertise", label: "Topics you know well", type: "checks", options: [...new Set([...s.topics, ...me!.expertise])], hint: "Organizers use this to match papers with reviewers." }]} /></section>
-        <div className="space-y-6"><section className="card p-7"><h2 className="mb-5 text-xl font-bold">Change password</h2><PasswordForm /></section><YourData /></div>
+        <section className="card p-7"><Form submit="Save profile" initial={{ name: me!.name, affiliation: me!.affiliation, country: me!.country, bio: me!.bio, expertise: me!.expertise, ...(phone && { phone: me!.phone ?? "", textOk: me!.textOk ?? false }) }} onSubmit={async (v) => { await api("PATCH", "/me", v); await qc.invalidateQueries(); toast.success("Profile saved"); }} fields={[{ key: "name", label: "Name", required: true }, { key: "affiliation", label: "Affiliation", half: true }, { key: "country", label: "Country", half: true }, ...(phone ? texts : []), { key: "bio", label: "Short bio", type: "area" }, { key: "expertise", label: "Topics you know well", type: "checks", options: [...new Set([...s.topics, ...me!.expertise])], hint: "Organizers use this to match papers with reviewers." }]} /></section>
+        <div className="space-y-6"><section className="card p-7"><h2 className="mb-5 text-xl font-bold">{me!.hasPassword ? "Change password" : "Choose a password"}</h2><PasswordForm fresh={!me!.hasPassword} /></section><SignIns /><YourData /></div>
       </div>
     </>
   );
 }
+/** Google and other accounts that open this one. */
+function SignIns() {
+  const { me, signin } = useBoot();
+  const { data = [] } = useQuery({ queryKey: ["work", "signins"], queryFn: () => api<{ id: string; provider: string; label: string; name: string }[]>("GET", "/me/signins"), enabled: !isDemo() });
+  const { run } = useAct();
+  const [open, setOpen] = useState<{ id: string; label: string } | null>(null);
+  const go = (id: string, password = "") => leaveFor(id, { link: true, password });
+  const free = signin.filter((p) => !data.some((x) => x.provider === p.id));
+  if (!data.length && !free.length) return null;
+  return (
+    <section className="card p-7">
+      <h2 className="text-xl font-bold">Other ways to sign in</h2>
+      {data.length > 0 && <ul className="mt-3 divide-y divide-line">{data.map((x) => <li key={x.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><span className="min-w-0"><span className="block font-bold">{signin.find((p) => p.id === x.provider)?.label ?? x.name}</span><span className="block break-words text-sm text-muted">{x.label}</span></span><ConfirmButton title={`Disconnect ${x.name}?`} body="You can connect it again later." action="Disconnect" onConfirm={() => void run("DELETE", `/me/signins/${x.id}`, undefined, `${x.name} disconnected`)}>Disconnect</ConfirmButton></li>)}</ul>}
+      {free.length > 0 && <div className="mt-4 flex flex-wrap gap-2">{free.map((p) => <Button key={p.id} small kind="soft" onClick={() => (me!.hasPassword ? setOpen(p) : void go(p.id).catch((e: Error) => toast.error(e.message)))}>Connect {p.label}</Button>)}</div>}
+      <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={`Connect ${open?.label ?? ""}`}><Form submit="Continue" fields={[{ key: "password", label: "Your password", type: "password", required: true, autoComplete: "current-password", hint: "The one for this site" }]} onSubmit={(v) => go(open!.id, v.password as string)} /></Modal>
+    </section>
+  );
+}
 function YourData() {
+  const { me } = useBoot();
   const [open, setOpen] = useState(false);
   return (
     <section className="card p-7">
       <h2 className="text-xl font-bold">Your data</h2><p className="mb-4 mt-1 text-muted">Download what we hold about you, or delete your account.</p>
       <div className="flex flex-wrap gap-2"><Button kind="soft" small onClick={async () => { try { save("my-data.json", JSON.stringify(await api("GET", "/me/export"), null, 2), "application/json"); } catch (e) { toast.error((e as Error).message); } }}>Download my data</Button><Button kind="danger" small onClick={() => setOpen(true)}>Delete my account</Button></div>
-      <Modal open={open} onClose={() => setOpen(false)} title="Delete your account?"><p className="mb-5 text-muted">This cannot be undone. Accounts with papers or an active registration cannot be deleted, and invoices are kept as accounting records.</p><Form submit="Delete my account" fields={[{ key: "password", label: "Your password", type: "password", required: true, autoComplete: "current-password" }]} onSubmit={async (v) => { await api("POST", "/me/delete", v); location.assign(base || "/"); }} /></Modal>
+      <Modal open={open} onClose={() => setOpen(false)} title="Delete your account?"><p className="mb-5 text-muted">This cannot be undone. Accounts with papers or an active registration cannot be deleted, and invoices are kept as accounting records.</p><Form submit="Delete my account" fields={me!.hasPassword ? [{ key: "password", label: "Your password", type: "password", required: true, autoComplete: "current-password" }] : []} onSubmit={async (v) => { await api("POST", "/me/delete", v); location.assign(base || "/"); }} /></Modal>
     </section>
   );
 }
-function PasswordForm() {
-  return <Form submit="Change password" onSubmit={async (v) => { await api("POST", "/me/password", v); toast.success("Password changed. Other devices were signed out."); }} initial={{ current: "", password: "" }} fields={[{ key: "current", label: "Current password", type: "password", autoComplete: "current-password", required: true }, { key: "password", label: "New password", type: "password", autoComplete: "new-password", required: true, hint: "At least 10 characters" }]} />;
+function PasswordForm({ fresh = false }: { fresh?: boolean }) {
+  const qc = useQueryClient();
+  return <Form submit={fresh ? "Save password" : "Change password"} onSubmit={async (v) => { await api("POST", "/me/password", v); await qc.invalidateQueries({ queryKey: ["boot"] }); toast.success(fresh ? "Password saved. Other devices were signed out." : "Password changed. Other devices were signed out."); }} initial={{ current: "", password: "" }} fields={[...(fresh ? [] : [{ key: "current", label: "Current password", type: "password" as const, autoComplete: "current-password", required: true }]), { key: "password", label: "New password", type: "password", autoComplete: "new-password", required: true, hint: "At least 10 characters" }]} />;
 }
