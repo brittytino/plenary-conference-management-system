@@ -1,4 +1,5 @@
-FROM node:22-alpine AS build
+# The build output is plain JavaScript, so it is built once, without emulation.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
