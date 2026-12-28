@@ -138,7 +138,7 @@ export function Landing() {
           <div className="mt-8 flex flex-wrap justify-center gap-3"><Go href={DEMO} kind="accent">Open the live demo</Go><Go href={REPO} kind="soft"><Github size={18} aria-hidden />View the code</Go></div>
         </section>
       </main>
-      <footer className="bg-[#10131f] py-12 text-white"><div className="wrap flex flex-wrap items-center gap-x-8 gap-y-4 font-semibold"><p className="mr-auto flex items-center gap-3 text-xl font-extrabold"><Mark className="h-8" />Plenary</p><a className="hover:underline" href={GUIDE}>Self-hosting guide</a><a className="hover:underline" href={`${REPO}/issues`}>Report a problem</a><a className="hover:underline" href={`${REPO}/blob/main/CONTRIBUTING.md`}>Contribute</a><a className="hover:underline" href={`${REPO}/blob/main/LICENSE`}>MIT licence</a></div></footer>
+      <footer className="bg-[#10131f] py-12 text-white"><div className="wrap flex flex-wrap items-center gap-x-8 gap-y-4 font-semibold"><p className="mr-auto flex items-center gap-3 text-xl font-extrabold"><Mark className="h-8" />Plenary</p><a className="hover:underline" href={GUIDE}>Self-hosting guide</a><a className="hover:underline" href={`${REPO}/issues`}>Report a problem</a><a className="hover:underline" href={`${REPO}/blob/main/CONTRIBUTING.md`}>Contribute</a><a className="hover:underline" href={`${REPO}/blob/main/LICENSE`}>MIT licence</a><a className="hover:underline" href="https://tinobritty.in">Made by Tino Britty</a></div></footer>
     </div>
   );
 }
